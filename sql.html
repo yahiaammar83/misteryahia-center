@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>كود الجداول — مركز المستقبل</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 min-h-screen">
+<div class="max-w-md mx-auto p-4 pt-6" dir="rtl">
+    <h1 class="text-xl font-black text-slate-800">كود الجداول</h1>
+    <p class="text-[12px] text-slate-500 leading-6 mt-2">
+        ١) دوس الزرار تحت وانسخ الكود.<br>
+        ٢) افتح Supabase → SQL Editor → New query.<br>
+        ٣) الصق الكود ودوس <b>Run</b> مرة واحدة.
+    </p>
+
+    <button id="copy" class="w-full mt-5 bg-indigo-600 active:bg-indigo-700 text-white py-4 rounded-2xl text-base font-black shadow-lg shadow-indigo-200">
+        انسخ كود الجداول
+    </button>
+    <p id="state" class="text-center text-sm font-black text-emerald-600 mt-3 h-6"></p>
+
+    <p class="text-[11px] text-slate-400 leading-5 mt-2">
+        لو الزرار مش بينسخ على تليفونك: دوس جوه الصندوق تحت ← اضغط مطوّل ← اختار الكل ← نسخ.
+    </p>
+    <textarea id="sqlbox" readonly dir="ltr" spellcheck="false"
+        class="w-full mt-2 h-64 bg-white border border-slate-200 rounded-xl p-2 text-[10px] font-mono text-slate-700 outline-none"></textarea>
+    <p id="meta" class="text-[10px] text-slate-400 text-center mt-2"></p>
+</div>
+
+<script id="sql" type="text/plain">-- ============================================================
+-- مركز المستقبل — النسخة المشتركة (v2)
+-- قاعدة البيانات الكاملة: جداول + فهارس + تريجرات + RLS + كل الصلاحيات
+-- شغّل الملف ده مرة واحدة في Supabase → SQL Editor (زرار Run).
+-- إعادة تشغيله آمنة (idempotent): كل حاجة بتتعمل أو بتتستبدل من غير أخطاء.
+-- ============================================================
+
+-- ---------- 1) الفريق ----------
+create table if not exists staff (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  username   text unique not null,
+  name       text not null default '',
+  role       text not null check (role in ('owner','assistant','teacher')),
+  teacher_id text,
+  created_at timestamptz not null default now()
+);
+
+-- دور «مديرة السنتر»: نفس صلاحيات صاحب السنتر بالظبط (بما فيها المالية والفريق)
+-- السطرين دول بيشتغلوا على قاعدة قديمة وعلى قاعدة جديدة (idempotent)
+alter table staff drop constraint if exists staff_role_check;
+alter table staff add constraint staff_role_check check (role in ('owner','assistant','manager','teacher'));
+
+create table if not exists staff_groups (
+  user_id  uuid not null references auth.users(id) on delete cascade,
+  group_id text not null,
+  primary key (user_id, group_id)
+);
+
+-- ---------- 2) جداول البيانات ----------
+create table if not exists students    (id text primary key, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists teachers    (id text primary key, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists teacher_pay (id text primary key, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists groups      (id text primary key, group_id text, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists enrollments (group_id text not null, id text not null, student_id text, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now(), primary key (group_id, id));
+create table if not exists sessions    (id text primary key, group_id text, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists attendance  (id text primary key, group_id text, student_id text, date date, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists gradebook   (id text primary key, group_id text, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists finances    (id text primary key, group_id text, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists settings    (id text primary key, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+create table if not exists parentlog   (id text primary key, group_id text, student_id text, data jsonb not null, deleted_at timestamptz, updated_at timestamptz not null default now());
+
+-- لو الجدول كان متعمل بنسخة قديمة من غير عمود group_id
+alter table parentlog add column if not exists group_id text;
+
+-- ---------- 3) الفهارس ----------
+create index if not exists students_upd    on students(updated_at);
+create index if not exists teachers_upd    on teachers(updated_at);
+create index if not exists groups_upd      on groups(updated_at);
+create index if not exists enrollments_upd on enrollments(updated_at);
+create index if not exists sessions_upd    on sessions(updated_at);
+create index if not exists attendance_upd  on attendance(updated_at);
+create index if not exists gradebook_upd   on gradebook(updated_at);
+create index if not exists finances_upd    on finances(updated_at);
+create index if not exists parentlog_upd   on parentlog(updated_at);
+create index if not exists enrollments_group on enrollments(group_id);
+create index if not exists staff_groups_user on staff_groups(user_id);
+
+-- ---------- 4) دوال مساعدة ----------
+-- كلها security definer عشان الصلاحيات ماتلفّش على نفسها (recursion)
+create or replace function my_role() returns text
+language sql stable security definer set search_path = public as $$
+  select role from staff where user_id = auth.uid()
+$$;
+
+create or replace function is_owner() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select role from staff where user_id = auth.uid()) in ('owner','manager'), false)
+$$;
+
+create or replace function is_assistant() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select role from staff where user_id = auth.uid()) = 'assistant', false)
+$$;
+
+create or replace function is_teacher() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select role from staff where user_id = auth.uid()) = 'teacher', false)
+$$;
+
+create or replace function is_staff() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from staff where user_id = auth.uid())
+$$;
+
+create or replace function can_group(g text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select role from staff where user_id = auth.uid()) in ('owner','assistant','manager'), false)
+      or exists(select 1 from staff_groups where user_id = auth.uid() and group_id = g)
+$$;
+
+create or replace function staff_count() returns int
+language sql stable security definer set search_path = public as $$
+  select count(*)::int from staff
+$$;
+
+-- بتتنادى قبل الدخول (عشان التطبيق يعرف يعرض شاشة «أول تشغيل» ولا شاشة دخول)
+create or replace function staff_exists() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from staff)
+$$;
+
+-- صاحب السنتر أو مديرة السنتر بيحطوا كلمة سر جديدة لأي حساب من غير ما يعرفوا القديمة
+create or replace function set_staff_password(p_username text, p_password text)
+returns boolean language plpgsql security definer set search_path = public, extensions as $$
+declare uid uuid;
+begin
+  if not is_owner() then raise exception 'تغيير كلمة السر من صلاحيات صاحب السنتر أو مديرة السنتر بس'; end if;
+  if p_password is null or length(p_password) < 6 then raise exception 'كلمة السر 6 حروف على الأقل'; end if;
+  select id into uid from auth.users where email = 'u_' || lower(coalesce(p_username, '')) || '@center.example.com';
+  if uid is null then
+    select user_id into uid from staff where lower(username) = lower(coalesce(p_username, ''));
+  end if;
+  if uid is null then raise exception 'الحساب مش موجود في الفريق'; end if;
+  update auth.users
+     set encrypted_password = crypt(p_password, gen_salt('bf')),
+         updated_at = now()
+   where id = uid;
+  return true;
+end $$;
+
+create or replace function my_student_ids() returns setof text
+language sql stable security definer set search_path = public as $$
+  select e.student_id from enrollments e
+   where e.deleted_at is null
+     and e.group_id in (select group_id from staff_groups where user_id = auth.uid())
+$$;
+
+-- ---------- 5) تحديث updated_at من السيرفر ----------
+create or replace function touch_row() returns trigger language plpgsql as $$
+begin new.updated_at = now(); return new; end $$;
+
+-- ---------- 6) الحذف: صاحب السنتر بس (طلاب وبنود مالية) ----------
+create or replace function guard_owner_delete() returns trigger language plpgsql as $$
+begin
+  if tg_op = 'DELETE' then
+    if not is_owner() then
+      raise exception 'الحذف من صلاحيات صاحب السنتر بس';
+    end if;
+    return old;
+  end if;
+  if new.deleted_at is not null and old.deleted_at is null then
+    if not is_owner() then
+      raise exception 'الحذف من صلاحيات صاحب السنتر بس';
+    end if;
+  end if;
+  return new;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['students','teachers','teacher_pay','groups','enrollments','sessions','attendance','gradebook','finances','settings','parentlog'] loop
+    execute format('drop trigger if exists trg_touch_%1$s on %1$s', t);
+    execute format('create trigger trg_touch_%1$s before insert or update on %1$s for each row execute function touch_row()', t);
+  end loop;
+  foreach t in array array['students','finances'] loop
+    execute format('drop trigger if exists trg_owner_delete_%1$s on %1$s', t);
+    execute format('create trigger trg_owner_delete_%1$s before update or delete on %1$s for each row execute function guard_owner_delete()', t);
+  end loop;
+end $$;
+
+-- ---------- 7) تشغيل RLS ----------
+alter table staff        enable row level security;
+alter table staff_groups enable row level security;
+alter table students     enable row level security;
+alter table teachers     enable row level security;
+alter table teacher_pay  enable row level security;
+alter table groups       enable row level security;
+alter table enrollments  enable row level security;
+alter table sessions     enable row level security;
+alter table attendance   enable row level security;
+alter table gradebook    enable row level security;
+alter table finances     enable row level security;
+alter table settings     enable row level security;
+alter table parentlog    enable row level security;
+
+-- ---------- 8) صلاحيات الفريق ----------
+drop policy if exists staff_select on staff;
+create policy staff_select on staff for select using (user_id = auth.uid() or is_owner());
+
+drop policy if exists staff_insert on staff;
+create policy staff_insert on staff for insert with check (
+  is_owner() or (auth.uid() = user_id and role = 'owner' and staff_count() = 0)
+);
+
+drop policy if exists staff_update on staff;
+create policy staff_update on staff for update using (is_owner()) with check (is_owner());
+
+drop policy if exists staff_delete on staff;
+create policy staff_delete on staff for delete using (is_owner());
+
+drop policy if exists sg_select on staff_groups;
+create policy sg_select on staff_groups for select using (user_id = auth.uid() or is_owner());
+
+drop policy if exists sg_insert on staff_groups;
+create policy sg_insert on staff_groups for insert with check (is_owner());
+
+drop policy if exists sg_update on staff_groups;
+create policy sg_update on staff_groups for update using (is_owner()) with check (is_owner());
+
+drop policy if exists sg_delete on staff_groups;
+create policy sg_delete on staff_groups for delete using (is_owner());
+
+-- ---------- 9) صلاحيات البيانات ----------
+-- صاحب السنتر + المساعد: كل حاجة. المعلم: مجموعاته، وحضور/درجات/حصص مجموعاته.
+
+drop policy if exists students_select on students;
+create policy students_select on students for select using (
+  is_owner() or is_assistant() or (is_teacher() and id in (select my_student_ids()))
+);
+drop policy if exists students_insert on students;
+create policy students_insert on students for insert with check (is_owner() or is_assistant());
+drop policy if exists students_update on students;
+create policy students_update on students for update using (is_owner() or is_assistant()) with check (is_owner() or is_assistant());
+drop policy if exists students_delete on students;
+create policy students_delete on students for delete using (is_owner());
+
+-- المعلمين: صاحب السنتر والمساعد بس. المعلم بيشوف سجله هو بس (اسمه في كارت مجموعته).
+drop policy if exists teachers_select on teachers;
+create policy teachers_select on teachers for select using (
+  is_owner() or is_assistant()
+  or (is_teacher() and id = (select teacher_id from staff where user_id = auth.uid()))
+);
+drop policy if exists teachers_insert on teachers;
+create policy teachers_insert on teachers for insert with check (is_owner() or is_assistant());
+drop policy if exists teachers_update on teachers;
+create policy teachers_update on teachers for update using (is_owner() or is_assistant()) with check (is_owner() or is_assistant());
+drop policy if exists teachers_delete on teachers;
+create policy teachers_delete on teachers for delete using (is_owner());
+
+-- مرتبات المعلمين: صاحب السنتر بس
+drop policy if exists tpay_select on teacher_pay;
+create policy tpay_select on teacher_pay for select using (is_owner());
+drop policy if exists tpay_insert on teacher_pay;
+create policy tpay_insert on teacher_pay for insert with check (is_owner());
+drop policy if exists tpay_update on teacher_pay;
+create policy tpay_update on teacher_pay for update using (is_owner()) with check (is_owner());
+drop policy if exists tpay_delete on teacher_pay;
+create policy tpay_delete on teacher_pay for delete using (is_owner());
+
+drop policy if exists groups_select on groups;
+create policy groups_select on groups for select using (is_owner() or is_assistant() or (is_teacher() and can_group(id)));
+drop policy if exists groups_insert on groups;
+create policy groups_insert on groups for insert with check (is_owner() or is_assistant());
+drop policy if exists groups_update on groups;
+create policy groups_update on groups for update using (is_owner() or is_assistant()) with check (is_owner() or is_assistant());
+drop policy if exists groups_delete on groups;
+create policy groups_delete on groups for delete using (is_owner());
+
+drop policy if exists enr_select on enrollments;
+create policy enr_select on enrollments for select using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists enr_insert on enrollments;
+create policy enr_insert on enrollments for insert with check (is_owner() or is_assistant());
+drop policy if exists enr_update on enrollments;
+create policy enr_update on enrollments for update using (is_owner() or is_assistant()) with check (is_owner() or is_assistant());
+drop policy if exists enr_delete on enrollments;
+create policy enr_delete on enrollments for delete using (is_owner());
+
+drop policy if exists sessions_select on sessions;
+create policy sessions_select on sessions for select using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists sessions_insert on sessions;
+create policy sessions_insert on sessions for insert with check (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists sessions_update on sessions;
+create policy sessions_update on sessions for update using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id))) with check (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists sessions_delete on sessions;
+create policy sessions_delete on sessions for delete using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+
+drop policy if exists att_select on attendance;
+create policy att_select on attendance for select using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists att_insert on attendance;
+create policy att_insert on attendance for insert with check (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists att_update on attendance;
+create policy att_update on attendance for update using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id))) with check (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists att_delete on attendance;
+create policy att_delete on attendance for delete using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+
+drop policy if exists gb_select on gradebook;
+create policy gb_select on gradebook for select using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists gb_insert on gradebook;
+create policy gb_insert on gradebook for insert with check (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists gb_update on gradebook;
+create policy gb_update on gradebook for update using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id))) with check (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+drop policy if exists gb_delete on gradebook;
+create policy gb_delete on gradebook for delete using (is_owner() or is_assistant() or (is_teacher() and can_group(group_id)));
+
+-- المالية: صاحب السنتر والمساعد بس (المعلم ممنوع تماماً — ولا حتى قراءة)
+drop policy if exists fin_select on finances;
+create policy fin_select on finances for select using (is_owner() or is_assistant());
+drop policy if exists fin_insert on finances;
+create policy fin_insert on finances for insert with check (is_owner() or is_assistant());
+drop policy if exists fin_update on finances;
+create policy fin_update on finances for update using (is_owner() or is_assistant()) with check (is_owner() or is_assistant());
+drop policy if exists fin_delete on finances;
+create policy fin_delete on finances for delete using (is_owner());
+
+drop policy if exists settings_select on settings;
+create policy settings_select on settings for select using (is_staff());
+drop policy if exists settings_insert on settings;
+create policy settings_insert on settings for insert with check (is_owner() or is_assistant());
+drop policy if exists settings_update on settings;
+create policy settings_update on settings for update using (is_owner() or is_assistant()) with check (is_owner() or is_assistant());
+drop policy if exists settings_delete on settings;
+create policy settings_delete on settings for delete using (is_owner());
+
+drop policy if exists plog_select on parentlog;
+create policy plog_select on parentlog for select using (
+  is_owner() or is_assistant() or (is_teacher() and student_id in (select my_student_ids()))
+);
+drop policy if exists plog_insert on parentlog;
+create policy plog_insert on parentlog for insert with check (is_owner() or is_assistant());
+drop policy if exists plog_update on parentlog;
+create policy plog_update on parentlog for update using (is_owner() or is_assistant()) with check (is_owner() or is_assistant());
+drop policy if exists plog_delete on parentlog;
+create policy plog_delete on parentlog for delete using (is_owner());
+
+-- ---------- 10) الصلاحيات على مستوى الجداول ----------
+-- المفتاح المنشور (publishable) بيشتغل بدور anon: ممنوع يقرأ أي جدول.
+-- RLS هي اللي بتحدد كل صف لصاحب الحساب.
+grant usage on schema public to anon, authenticated;
+revoke all on all tables in schema public from anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant execute on function staff_exists() to anon, authenticated;
+grant execute on function my_role() to authenticated;
+grant execute on function is_owner() to authenticated;
+grant execute on function is_assistant() to authenticated;
+grant execute on function is_teacher() to authenticated;
+grant execute on function is_staff() to authenticated;
+grant execute on function can_group(text) to authenticated;
+grant execute on function my_student_ids() to authenticated;
+-- حذف حساب من الفريق بيشيل حساب الدخول نفسه كمان عشان اسم الدخول يتحرر
+create or replace function delete_staff_account(p_username text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare uid uuid;
+begin
+  if not is_owner() then raise exception 'حذف الحسابات من صلاحيات صاحب السنتر أو مديرة السنتر بس'; end if;
+  select user_id into uid from staff where lower(username) = lower(coalesce(p_username, ''));
+  if uid is null then
+    select id into uid from auth.users where email = 'u_' || lower(coalesce(p_username, '')) || '@center.example.com';
+  end if;
+  if uid is null then return false; end if;
+  delete from staff_groups where user_id = uid;
+  delete from staff where user_id = uid;
+  delete from auth.users where id = uid;
+  return true;
+end $$;
+
+revoke all on function delete_staff_account(text) from anon;
+grant execute on function delete_staff_account(text) to authenticated;
+
+revoke all on function set_staff_password(text, text) from anon;
+grant execute on function set_staff_password(text, text) to authenticated;
+
+-- ---------- 11) التحديث اللحظي (اختياري — التطبيق بيسحب كل 12 ثانية) ----------
+do $$
+declare t text;
+begin
+  foreach t in array array['students','groups','enrollments','sessions','attendance','gradebook','finances','settings','parentlog'] loop
+    begin
+      execute format('alter publication supabase_realtime add table %I', t);
+    exception when others then null;
+    end;
+  end loop;
+end $$;
+</script>
+<script>
+(function () {
+    var raw = document.getElementById('sql').textContent;
+    var box = document.getElementById('sqlbox');
+    var state = document.getElementById('state');
+    var meta = document.getElementById('meta');
+    box.value = raw;
+    meta.textContent = raw.length + ' حرف · ' + new Blob([raw]).size + ' بايت';
+    function done(how) {
+        state.textContent = 'اتنسخ ✓';
+        state.className = 'text-center text-sm font-black text-emerald-600 mt-3 h-6';
+        if (how) meta.textContent = meta.textContent + ' · ' + how;
+    }
+    function fallback() {
+        try {
+            box.focus();
+            box.select();
+            box.setSelectionRange(0, box.value.length);
+            var ok = document.execCommand('copy');
+            if (ok) { done('نسخ احتياطي'); return; }
+        } catch (e) { }
+        state.textContent = 'الكود متحدد — دوس نسخ';
+        state.className = 'text-center text-sm font-black text-amber-600 mt-3 h-6';
+    }
+    document.getElementById('copy').addEventListener('click', function () {
+        state.textContent = '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(raw).then(function () { done(); }, fallback);
+        } else { fallback(); }
+    });
+})();
+</script>
+</body>
+</html>
