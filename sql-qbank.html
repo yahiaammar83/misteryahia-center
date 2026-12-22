@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>كود حماية بنك الأسئلة — مركز المستقبل</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 min-h-screen">
+<div class="max-w-md mx-auto p-4 pt-6" dir="rtl">
+    <h1 class="text-xl font-black text-slate-800">كود حماية بنك الأسئلة</h1>
+    <p class="text-[12px] text-slate-500 leading-6 mt-2">
+        ١) دوس الزرار الكبير وانسخ الكود.<br>
+        ٢) افتح Supabase → SQL Editor → New query.<br>
+        ٣) الصق الكود ودوس <b>Run</b> مرة واحدة.<br>
+        <span class="text-emerald-700 font-bold">آمن لو اتشغّل أكتر من مرة، ومابيمسحش أي بيانات.</span>
+    </p>
+
+    <button id="copy" class="w-full mt-5 bg-indigo-600 active:bg-indigo-700 text-white py-4 rounded-2xl text-base font-black shadow-lg shadow-indigo-200">
+        انسخ كود الحماية
+    </button>
+    <p id="state" class="text-center text-sm font-black text-emerald-600 mt-3 h-6"></p>
+
+    <p class="text-[11px] text-slate-400 leading-5 mt-2">
+        لو الزرار مش بينسخ على تليفونك: دوس جوه الصندوق تحت ← اضغط مطوّل ← اختار الكل ← نسخ.
+    </p>
+    <textarea id="sqlbox" readonly dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
+        style="-webkit-user-select:text; user-select:text; font-size:12px; line-height:1.45;"
+        class="w-full mt-2 h-64 bg-white border border-slate-200 rounded-xl p-2 font-mono text-slate-700 outline-none"></textarea>
+    <p id="meta" class="text-[10px] text-slate-400 text-center mt-2"></p>
+</div>
+
+<script id="sql" type="text/plain">-- بنك الأسئلة: المساعد يعدّل الإعدادات العادية بس — مش الأسئلة ولا مفاتيح إجاباتها.
+-- آمن لو اتشغّل أكتر من مرة، ومابيمسحش أي بيانات. شغّله مرة واحدة في Supabase → SQL Editor.
+begin;
+drop policy if exists settings_insert on public.settings;
+create policy settings_insert on public.settings for insert
+  with check (is_owner() or (is_assistant() and id not like 'q:%' and id not like 'qk:%'));
+drop policy if exists settings_update on public.settings;
+create policy settings_update on public.settings for update
+  using (is_owner() or (is_assistant() and id not like 'q:%' and id not like 'qk:%'))
+  with check (is_owner() or (is_assistant() and id not like 'q:%' and id not like 'qk:%'));
+drop policy if exists settings_select on public.settings;
+create policy settings_select on public.settings for select
+  using (is_staff() and (is_owner() or id not like 'qk:%'));
+commit;
+-- نقل مفاتيح الإجابة القديمة من صفوف q: لصفوف qk:
+insert into public.settings (id, data, updated_at)
+select 'qk:' || substr(s.id, 3),
+       jsonb_strip_nulls(jsonb_build_object('answer', s.data->'answer', 'note', s.data->'note')),
+       now()
+  from public.settings s
+ where s.id like 'q:%'
+   and (coalesce(s.data->>'answer', '') <> '' or coalesce(s.data->>'note', '') <> '')
+on conflict (id) do nothing;
+update public.settings s
+   set data = s.data - 'answer' - 'note'
+ where s.id like 'q:%' and (s.data ? 'answer' or s.data ? 'note');
+</script>
+<script>
+(function () {
+    var raw = document.getElementById('sql').textContent;
+    var box = document.getElementById('sqlbox');
+    var state = document.getElementById('state');
+    var meta = document.getElementById('meta');
+    box.value = raw;
+    var info = raw.length + ' حرف · ' + new Blob([raw]).size + ' بايت';
+    meta.textContent = info;
+    function ok(how) {
+        state.textContent = 'اتنسخ ✓';
+        state.className = 'text-center text-sm font-black text-emerald-600 mt-3 h-6';
+        meta.textContent = info + (how ? ' · ' + how : '');
+    }
+    function manual() {
+        state.textContent = 'الكود متحدد — دوس «نسخ»';
+        state.className = 'text-center text-sm font-black text-amber-600 mt-3 h-6';
+    }
+    function fallback() {
+        // على iOS لازم نشيل readonly الأول قبل التحديد، وعلى أندرويد execCommand لسه شغال
+        var ro = box.readOnly;
+        try {
+            box.readOnly = false;
+            box.focus();
+            box.select();
+            box.setSelectionRange(0, box.value.length);
+            var done = document.execCommand('copy');
+            box.readOnly = ro;
+            box.blur();
+            if (done) { ok('نسخ احتياطي'); return; }
+        } catch (e) {
+            try { box.readOnly = ro; } catch (e2) { }
+        }
+        manual();
+    }
+    document.getElementById('copy').addEventListener('click', function () {
+        state.textContent = '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(raw).then(function () { ok(); }, fallback);
+        } else {
+            fallback();
+        }
+    });
+})();
+</script>
+</body>
+</html>
