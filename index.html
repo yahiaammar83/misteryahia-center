@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261213v2-65 -->
+    <!-- build-stamp: 20261222v2-81 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261213v2-65"></script>
+    <script src="v2core.js?v=20261222v2-81"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -179,6 +179,7 @@
                 if ((key === 'students' || key === 'teachers') && Array.isArray(data)) v = byName(data, 'name');
                 localStorage.setItem('center_' + key, JSON.stringify(v));
                 delete DB._c[key];
+                if (typeof dropAttIndex === 'function') dropAttIndex();   // البيانات اتغيرت: الفهرسة تبطل
             },
             drop(key) { delete DB._c[key]; }
         };
@@ -243,6 +244,9 @@
             if (typeof GS !== 'undefined') GS.active = null;
             if (typeof STU !== 'undefined') { STU.open = null; STU.edit = false; }
             if (typeof GRP !== 'undefined') GRP.open = null;
+            // تاب دفع الحصص بيفتح دايماً على الشاشة الرئيسية (المجموعة اللي عليها الدور)،
+            // إلا لو جاي من زرار بيفتح مجموعة معينة
+            if (tab === 'sessionpay' && typeof SP !== 'undefined' && !SP.gotoGid) SP.gid = null;
             // تاب الحضور يفتح دايماً على قايمة المجموعات، وسجل الحضور بيتفتح من جوّاه
             if (tab === 'attendance' && typeof ATT_VIEW !== 'undefined') ATT_VIEW.mode = 'groups';
             syncNav(tab === 'session' ? 'attendance' : tab);
@@ -296,6 +300,7 @@
         // --- Render Content Manager ---
         let NAMES_SORTED = false;
         function renderContent() {
+            dropAttIndex();     // الرسم الكامل معناه البيانات ممكن تكون اتغيرت
             if (!NAMES_SORTED) { NAMES_SORTED = true; sortNamesEverywhere(); }
             const main = document.getElementById('main-content');
             if (IMP.open) { main.innerHTML = getImportHTML(); return; }
@@ -423,6 +428,15 @@
 
             return `
                 <div class="space-y-6">
+                    <!-- ابدأ الحصة: مدخل ثابت كل يوم، حتى لو مفيش حصص النهاردة -->
+                    <button onclick="sessPickOpen()" class="w-full bg-gradient-to-br from-indigo-600 to-violet-600 text-white rounded-2xl p-4 flex items-center justify-between gap-3 text-right shadow-md shadow-indigo-200">
+                        <div class="min-w-0">
+                            <p class="text-sm font-black">ابدأ الحصة</p>
+                            <p class="text-[11px] text-indigo-100 mt-0.5">حضور وتسميع وواجب ودفع في شاشة واحدة</p>
+                        </div>
+                        <i class="fa-solid fa-play text-base shrink-0"></i>
+                    </button>
+
                     <!-- Today's Sessions -->
                     ${getTodaySessionsHTML()}
 
@@ -471,7 +485,7 @@
                                 <div class="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl text-xs">
                                     <div>
                                         <p class="font-bold text-slate-800">${item.studentName}</p>
-                                        <p class="text-[10px] text-slate-400">${item.subject} - ${item.date}</p>
+                                        <p class="text-[10px] text-slate-400">${attLine(item)}</p>
                                     </div>
                                     <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${attBadge(item.status)}">${item.status}</span>
                                 </div>
@@ -643,7 +657,8 @@
             const rows = AR.show ? archivedStudents().map(s => ({ s })) : studentsForFilter();
             const filtered = rows.filter(r => String(rowName(r) || '').toLowerCase().includes(q) || String(rowSubject(r) || '').toLowerCase().includes(q));
             const container = document.getElementById('students-list');
-            const streaks = absStreakMap();
+            if (!container) return;
+            const streaks = absStreakMap();     // محفوظة من آخر رسم للشاشة، مش بتتحسب مع كل حرف
             container.innerHTML = filtered.map(r => rowHTML(r, streaks)).join('') || '<p class="text-center text-slate-400 text-xs py-8">لا توجد نتائج مطابقة</p>';
         }
 
@@ -847,7 +862,8 @@
                 ${marks.length ? `<div class="space-y-1.5 max-h-72 overflow-y-auto">${marks.map(m => {
                     const t = m.t === MARKS.X ? 'صفر' : (m.t === MARKS.ABS || m.t === MARKS.OTHER || m.t === '' ? '—' : m.t + ' من ' + m.maxT);
                     const v = m.v === MARKS.X ? 'صفر' : (m.v === MARKS.ABS || m.v === MARKS.OTHER || m.v === '' ? '—' : m.v + ' من ' + m.maxH);
-                    return `<div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-1.5"><span class="text-[11px] font-bold text-slate-600 truncate">${esc(m.g.name)} · ${esc(fmtDate(m.s.date))}</span><span class="text-[10px] font-black text-slate-700 shrink-0">${markPairText(m, t, v)}</span></div>`;
+                    const ex = examText(m);
+                    return `<div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-1.5"><span class="text-[11px] font-bold text-slate-600 truncate">${esc(m.g.name)} · ${esc(fmtDate(m.s.date))}</span><span class="text-[10px] font-black text-slate-700 shrink-0">${markPairText(m, t, v, ex)}</span></div>`;
                 }).join('')}</div>` : '<p class="text-[11px] text-slate-400">مفيش درجات مسجلة</p>'}
             </div>`;
             return `<div class="space-y-3 pb-4">
@@ -1122,7 +1138,8 @@
                 ${marks.length ? `<div class="space-y-1.5">${marks.map(m => {
                     const t = m.t === MARKS.X ? 'صفر' : (m.t === MARKS.ABS || m.t === MARKS.OTHER || m.t === '' ? '—' : m.t + ' من ' + m.maxT);
                     const v = m.v === MARKS.X ? 'صفر' : (m.v === MARKS.ABS || m.v === MARKS.OTHER || m.v === '' ? '—' : m.v + ' من ' + m.maxH);
-                    return `<div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-1.5"><span class="text-[11px] font-bold text-slate-600 truncate">${esc(m.g.name)} · ${esc(fmtDate(m.s.date))}</span><span class="text-[10px] font-black text-slate-700 shrink-0">${markPairText(m, t, v)}</span></div>`;
+                    const ex = examText(m);
+                    return `<div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-1.5"><span class="text-[11px] font-bold text-slate-600 truncate">${esc(m.g.name)} · ${esc(fmtDate(m.s.date))}</span><span class="text-[10px] font-black text-slate-700 shrink-0">${markPairText(m, t, v, ex)}</span></div>`;
                 }).join('')}</div>` : '<p class="text-[11px] text-slate-400">مفيش درجات مسجلة</p>'}
             </div>`;
             return `<div class="space-y-3 pb-4">
@@ -1467,6 +1484,8 @@
             bulkClearLast();
             closeModal();
             renderContent();
+            // لو واقف في شاشة الحصة: نعيد بناء الشاشة عشان الطالب يرجع بخاناته ومسودته
+            try { if (currentTab === 'session') sessOpen(SS.gid, SS.date); } catch (e) { }
             showToast(n ? ('رجعت ' + n + ' طالب لـ ' + from.name) : 'مفيش حاجة اترجعت');
         }
 
@@ -2211,16 +2230,47 @@
             return Array.from(set).sort();
         }
 
+        // فهرس الحضور: بيتبني مرة واحدة من كل صفوف الحضور (مجموعة → يوم → طالب).
+        // قبل كده كان كل طالب بيلف على كل الحضور وبيعيد بناء الجدول بتاعه،
+        // فالغياب المتكرر كان بيكلف أكتر وأكتر مع كل طالب جديد.
+        let ATT_IDX = null;
+        let STREAK_MAP = null;
+        function attIndex() {
+            if (ATT_IDX) return ATT_IDX;
+            const byG = {};
+            DB.get('attendance').forEach(a => {
+                const gid = String(a.groupId || ''), d = String(a.date || '');
+                if (!gid || !d) return;
+                const G = byG[gid] || (byG[gid] = { dates: new Set(), rows: {} });
+                G.dates.add(d);
+                const day = G.rows[d] || (G.rows[d] = { sid: {}, nm: {} });
+                const idNum = Number(a.id) || 0;
+                if (a.studentId != null) {
+                    const k = String(a.studentId);
+                    if (!day.sid[k] || idNum >= (Number(day.sid[k].id) || 0)) day.sid[k] = a;
+                }
+                const nk = nameKey(a.studentName || '');
+                if (nk && (!day.nm[nk] || idNum >= (Number(day.nm[nk].id) || 0))) day.nm[nk] = a;
+            });
+            Object.keys(byG).forEach(k => { byG[k].dates = Array.from(byG[k].dates).sort(); });
+            ATT_IDX = byG;
+            return ATT_IDX;
+        }
+        // أي تغيير في البيانات بيصفّر الفهرسة، وأول قارئ بعد كده بيبنيها من جديد
+        function dropAttIndex() { ATT_IDX = null; STREAK_MAP = null; }
+
         function studentStreaks(stu) {
             const out = [];
             if (!stu) return out;
+            const idx = attIndex();
+            const nm = nameKey(stu.name || '');
             groupsOfStudent(stu).forEach(g => {
-                const dates = groupMeetingDates(g);
-                if (dates.length < 2) return;
-                const att = attFlat(DB.get('attendance')).filter(a => String(a.groupId) === String(g.id));
+                const G = idx[String(g.id)];
+                if (!G || G.dates.length < 2) return;
                 let run = [];
-                dates.forEach(d => {
-                    const row = att.find(a => String(a.date) === d && ((a.studentId != null && String(a.studentId) === String(stu.id)) || (a.studentId == null && nameKey(a.studentName) === nameKey(stu.name))));
+                G.dates.forEach(d => {
+                    const day = G.rows[d];
+                    const row = day ? (day.sid[String(stu.id)] || day.nm[nm]) : null;
                     if (!row) return;                       // no record that day: doesn't count either way
                     if (row.status === 'غائب') run.push(d);
                     else run = [];                          // present or late breaks the streak
@@ -2233,19 +2283,49 @@
 
         function absStreaks() {
             const out = [];
-            DB.get('students').filter(s => !s.archived).forEach(s => {
-                const st = studentStreaks(s);
-                if (!st.length) return;
-                out.push({ stu: s, g: st[0].g, dates: st[0].dates, n: st[0].n, moreGroups: st.length - 1 });
+            const idx = attIndex();
+            const groups = gGroups();                 // مرة واحدة لكل الطلاب
+            const students = DB.get('students');
+            const dupNames = {};                      // الأسماء اللي ليها أكتر من طالب
+            students.forEach(s => { const k = nameKey(s.name || ''); dupNames[k] = (dupNames[k] || 0) + 1; });
+            students.filter(s => !s.archived).forEach(stu => {
+                const sid = String(stu.id), nm = nameKey(stu.name || '');
+                let best = null, nGroups = 0;
+                groups.forEach(g => {
+                    const members = g.students || [];
+                    const member = members.some(m => (m.sid != null && String(m.sid) === sid) ||
+                        (m.sid == null && dupNames[nm] === 1 && nameKey(m.name) === nm));
+                    if (!member) return;
+                    const G = idx[String(g.id)];
+                    if (!G || G.dates.length < 2) return;
+                    let run = [];
+                    G.dates.forEach(d => {
+                        const day = G.rows[d];
+                        const row = day ? (day.sid[sid] || day.nm[nm]) : null;
+                        if (!row) return;
+                        if (row.status === 'غائب') run.push(d);
+                        else run = [];
+                    });
+                    if (run.length >= 2) {
+                        nGroups++;
+                        const cand = { g: g, dates: run.slice(), n: run.length };
+                        if (!best || String(cand.dates[cand.dates.length - 1]).localeCompare(String(best.dates[best.dates.length - 1])) > 0) best = cand;
+                    }
+                });
+                if (best) out.push({ stu: stu, g: best.g, dates: best.dates, n: best.n, moreGroups: nGroups - 1 });
             });
             out.sort((a, b) => String(b.dates[b.dates.length - 1]).localeCompare(String(a.dates[a.dates.length - 1])));
             return out;
         }
 
+        // خريطة الغياب المتكرر بتتحسب مرة واحدة لكل نسخة بيانات،
+        // فالكتابة في البحث مابتلمسش الحساب خالص
         function absStreakMap() {
+            if (STREAK_MAP) return STREAK_MAP;
             const m = {};
             absStreaks().forEach(x => { m[String(x.stu.id)] = x; });
-            return m;
+            STREAK_MAP = m;
+            return STREAK_MAP;
         }
 
         function absDatesText(dates) {
@@ -2272,6 +2352,7 @@
         }
 
         function askDelete(kind, id) {
+            if (kind === 'students') return askDeleteStudent(id);
             const list = DB.get(kind);
             const item = list.find(x => String(x.id) === String(id));
             if (!item) return;
@@ -2280,6 +2361,55 @@
                 <p class="text-sm text-slate-700 mb-1">متأكد إنك عايز تحذف <b>${esc(item.name)}</b>؟</p>
                 <p class="text-[11px] text-slate-400 mb-4">الحذف مش هينفع يترجع تاني.</p>
                 <button onclick="doDelete('${kind}', ${id})" class="w-full bg-rose-600 hover:bg-rose-700 text-white py-3 rounded-xl text-xs font-bold shadow-md shadow-rose-200">أيوه، احذف</button>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+
+        // عدد بالعربي: 1 حصة / حصتين / 5 حصص / 11 حصة
+        function arNum(n, one, two, many) {
+            if (n === 1) return one;
+            if (n === 2) return two;
+            if (n >= 3 && n <= 10) return n + ' ' + many;
+            return n + ' ' + one;
+        }
+
+        // اللي بيتأثر فعليًا لما الطالب يتحذف من قايمة الطلاب:
+        // اسمه بيتشال من القايمة بس. حضوره ودرجاته ومدفوعاته بتفضل، ولسه بيظهر في مجموعاته.
+        function studentDeleteFacts(id) {
+            const st = studentById(id);
+            if (!st) return null;
+            const nm = nameKey(st.name || '');
+            const groups = gGroups().filter(g => (g.students || []).some(x =>
+                (x.sid != null && String(x.sid) === String(id)) || (x.sid == null && nameKey(x.name) === nm)));
+            const att = DB.get('attendance').filter(a =>
+                (a.studentId != null && String(a.studentId) === String(id)) || (a.studentId == null && nameKey(a.studentName) === nm));
+            const book = gBook();
+            let cells = 0;
+            Object.keys(book).forEach(k => { const c = book[k] || {}; if (c.sid != null && String(c.sid) === String(id)) cells++; });
+            const pays = DB.get('finances').filter(f => {
+                if (f.type !== 'income') return false;
+                const o = financeOwner(f);
+                return o && String(o.id) === String(id);
+            });
+            return { st: st, groups: groups, att: att.length, cells: cells, pays: pays.length };
+        }
+
+        function askDeleteStudent(id) {
+            const f = studentDeleteFacts(id);
+            if (!f) return;
+            const bits = [];
+            if (f.att) bits.push(arNum(f.att, 'حصة حضور', 'حصتين حضور', 'حصص حضور'));
+            if (f.cells) bits.push(arNum(f.cells, 'درجة', 'درجتين', 'درجات'));
+            if (f.pays) bits.push(arNum(f.pays, 'دفعة', 'دفعتين', 'دفعات'));
+            const groupNames = f.groups.map(g => g.name).join(' · ');
+            openModal(`${modalHead('حذف الطالب')}
+                <p class="text-sm text-slate-700 mb-1">متأكد إنك عايز تحذف <b>${esc(f.st.name)}</b>؟</p>
+                ${groupNames ? `<p class="text-[11px] text-slate-500 mb-2">معاه في: ${esc(groupNames)}</p>` : ''}
+                <div class="bg-amber-50 border border-amber-100 rounded-2xl p-3 mb-3">
+                    <p class="text-[11px] font-bold text-amber-800 leading-5">الحذف بيشيل اسمه من قايمة الطلاب بس. ${bits.length ? 'حضوره ودرجاته ومدفوعاته بتفضل محفوظة (' + bits.join(' · ') + ')، ولسه بيظهر في مجموعاته.' : 'حضوره ودرجاته ومدفوعاته بتفضل محفوظة زي ما هي، ولسه بيظهر في مجموعاته.'}</p>
+                    <p class="text-[11px] text-amber-700 leading-5 mt-1">لو عايزه يختفي من الحضور والدرجات، شيله من مجموعاته كمان.</p>
+                </div>
+                <p class="text-[11px] text-slate-400 mb-3">رجوعه للقايمة بعد الحذف مش من الشاشة دي.</p>
+                <button onclick="doDelete('students', ${id})" class="w-full bg-rose-600 hover:bg-rose-700 text-white py-3 rounded-xl text-xs font-bold shadow-md shadow-rose-200">أيوه، احذف الطالب</button>
                 <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
         }
 
@@ -2320,8 +2450,8 @@
                             <div class="bg-white border border-slate-100 p-4 rounded-2xl shadow-sm flex justify-between items-center">
                                 <div>
                                     <h4 class="font-bold text-slate-800 text-sm">${t.name}</h4>
-                                    <p class="text-xs text-violet-600 font-semibold mt-0.5">مادة: ${t.subject}</p>
-                                    <p class="text-[11px] text-slate-400 mt-1"><i class="fa-solid fa-phone text-[10px] ml-1"></i>${t.phone} | <span class="text-emerald-600 font-medium">${t.salaryType}</span></p>
+                                    <p class="text-xs text-violet-600 font-semibold mt-0.5">مادة: ${esc(String(t.subject || '').trim() || '—')}</p>
+                                    <p class="text-[11px] text-slate-400 mt-1"><i class="fa-solid fa-phone text-[10px] ml-1"></i>${esc(String(t.phone || '').trim() || 'من غير رقم')} | <span class="text-emerald-600 font-medium">${esc(String(t.salaryType || '').trim() || 'من غير راتب متسجل')}</span></p>
                                 </div>
                                 <div class="flex items-center gap-2">
                                     <button onclick="openTeacherLedger(${t.id})" class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xs" title="حساب المعلم"><i class="fa-solid fa-wallet"></i></button>
@@ -2642,7 +2772,7 @@
                             <div class="bg-white border border-slate-100 p-4 rounded-2xl shadow-sm flex justify-between items-center">
                                 <div>
                                     <h4 class="font-bold text-slate-800 text-sm">${item.studentName}</h4>
-                                    <p class="text-xs text-indigo-600 font-semibold mt-0.5">المادة: ${item.subject}${item.groupName ? ' · ' + esc(item.groupName) : ''}</p>
+                                    <p class="text-xs text-indigo-600 font-semibold mt-0.5">${attLabel(item) ? (String((item.subject || '')).trim() ? 'المادة: ' + esc(String(item.subject).trim()) : 'المجموعة: ' + esc(attLabel(item))) : 'من غير مادة'}${item.groupName && String((item.subject || '')).trim() ? ' · ' + esc(item.groupName) : ''}</p>
                                     <p class="text-[11px] text-slate-400 mt-1"><i class="fa-solid fa-calendar text-[10px] ml-1"></i>${item.date}</p>
                                 </div>
                                 <div>
@@ -2902,10 +3032,7 @@
         function spEnsure() {
             const gs = spGroups();
             if (!gs.length) { SP.gid = null; return; }
-            if (!SP.gid || !gs.some(g => String(g.id) === String(SP.gid))) {
-                const today = (typeof todayGroups === 'function' ? todayGroups().filter(g => g.students.length) : [])[0];
-                SP.gid = (today || gs[0]).id;
-            }
+            if (SP.gid && !gs.some(g => String(g.id) === String(SP.gid))) SP.gid = null;
             if (!SP.ym) SP.ym = spYmNow();
             if (!SP.date) SP.date = todayISO();
         }
@@ -2965,20 +3092,147 @@
             DB.set('finances', finances);
         }
 
-        function getSessionPayHTML() {
-            spEnsure();
-            const g = groupById(SP.gid);
-            if (!g) return `<div class="space-y-4"><h2 class="text-lg font-black text-slate-800">دفع الحصص</h2><p class="text-center text-slate-400 text-xs py-8">ضيف مجموعة فيها طلاب الأول</p></div>`;
+        // =====================================================================
+        // دفع الحصص — الشاشة الرئيسية:
+        //   1) المجموعة اللي عليها الدور دلوقتي (حسب وقت الحصة على الساعة),
+        //   2) مجموعات النهاردة،
+        //   3) باقي المجموعات بترتيب الأيام.
+        // وجوه كل مجموعة: دفعوا بالكامل / متبقي عليهم / لسه مدفعوش.
+        // حسابات الفلوس زي ما هي بالحرف (نفس spInfo) — مفيش أي تغيير في قواعد المال.
+        // =====================================================================
+        function spMinutes(t) {
+            if (!t) return null;
+            const p = String(t).split(':');
+            const hh = parseInt(p[0], 10);
+            if (!isFinite(hh)) return null;
+            const mm = parseInt(p[1] || '0', 10);
+            return hh * 60 + (isFinite(mm) ? mm : 0);
+        }
+        function spNowMinutes() {
+            if (typeof window !== 'undefined' && window.__spNow != null) return Number(window.__spNow) || 0;
+            const d = new Date();
+            return d.getHours() * 60 + d.getMinutes();
+        }
+        function spDayIdx(d) { return GROUP_DAYS.indexOf(String(d)); }
+        // كام يوم من النهاردة لحد اليوم الجاي للمجموعة (0 = النهاردة، 99 = مفيش أيام)
+        function spNextIn(g) {
+            const todayIdx = spDayIdx(todayDayName());
+            const idxs = ((g && g.days) || []).map(spDayIdx).filter(i => i >= 0);
+            if (!idxs.length) return 99;
+            return Math.min.apply(null, idxs.map(i => ((i - todayIdx) + 7) % 7));
+        }
+        function spTodayList() { return todayGroups().filter(g => (g.students || []).length); }
+        // المجموعة اللي عليها الدور دلوقتي = آخر مجموعة بدأت النهاردة.
+        // لو مفيش حاجة بدأت لسه، بنعرض أول مجموعة جاية. ومجموعتين بنفس الوقت بيظهروا مع بعض.
+        function spCurrent() {
+            const now = spNowMinutes();
+            const timed = spTodayList().filter(g => spMinutes(g.start) != null);
+            const started = timed.filter(g => spMinutes(g.start) <= now);
+            if (started.length) {
+                const last = Math.max.apply(null, started.map(g => spMinutes(g.start)));
+                return { list: started.filter(g => spMinutes(g.start) === last), upcoming: false };
+            }
+            if (timed.length) {
+                const first = Math.min.apply(null, timed.map(g => spMinutes(g.start)));
+                return { list: timed.filter(g => spMinutes(g.start) === first), upcoming: true };
+            }
+            return { list: [], upcoming: false };
+        }
+        // تصنيف الطالب جوه المجموعة
+        function spBucketOf(I) {
+            if (I.free) return 'free';
+            if (I.rem > 0 && I.paid > 0) return 'part';
+            if (I.rem > 0) return 'none';
+            if (I.paid > 0) return 'full';
+            return 'nothing';
+        }
+        const SP_BUCKETS = [
+            { k: 'full', t: 'دفعوا بالكامل', cls: 'text-emerald-700', bg: 'bg-emerald-50', bd: 'border-emerald-100' },
+            { k: 'part', t: 'متبقي عليهم', cls: 'text-amber-700', bg: 'bg-amber-50', bd: 'border-amber-100' },
+            { k: 'none', t: 'لسه مدفعوش', cls: 'text-rose-600', bg: 'bg-rose-50', bd: 'border-rose-100' },
+            { k: 'free', t: 'معفي', cls: 'text-slate-500', bg: 'bg-slate-50', bd: 'border-slate-200' },
+            { k: 'nothing', t: 'مفيش مطلوب', cls: 'text-slate-500', bg: 'bg-slate-50', bd: 'border-slate-200' }
+        ];
+        // ملخص المجموعة: مين دفع كامل، مين باقي عليه، ومين لسه مدفعش
+        function spStats(g, ym) {
+            const out = { full: [], part: [], none: [], free: [], nothing: [], got: 0, left: 0, total: 0, n: 0 };
+            spRoster(g, null).forEach(r => {
+                if (!r.stu) { out.none.push({ r: r, I: null }); return; }
+                const I = spInfo(r.stu, ym, g.id);
+                out[spBucketOf(I)].push({ r: r, I: I });
+                out.n++; out.got += I.paid; out.left += I.rem; out.total += I.due.total;
+            });
+            return out;
+        }
+        function spYmBar(ym) {
+            const cur = spYmNow();
+            return `<div class="flex items-center gap-2">
+                <button onclick="spYmShift(-1)" class="px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 font-black">‹</button>
+                <div class="flex-1 text-center bg-indigo-50 border border-indigo-100 rounded-xl py-2.5"><p class="text-xs font-black text-indigo-700">${esc(spYmLabel(ym))}</p></div>
+                <button onclick="spYmShift(1)" class="px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 font-black">›</button>
+                ${ym !== cur ? `<button onclick="spYmReset()" class="px-2.5 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">الشهر ده</button>` : ''}
+            </div>`;
+        }
+        function spHome() { SP.gid = null; renderContent(); window.scrollTo(0, 0); }
+        // كارت مجموعة في الشاشة الرئيسية
+        function spCard(g, ym, opts) {
+            const st = spStats(g, ym);
+            const o = opts || {};
+            const chip = (n, t, cls) => n ? `<span class="text-[10px] font-black ${cls}">${t} ${n}</span>` : '';
+            return `<button onclick="spGroup('${esc(String(g.id))}')" class="w-full text-right bg-white border ${o.bd || 'border-slate-100'} rounded-2xl p-3 shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
+                <div class="min-w-0 flex-1">
+                    <p class="text-sm font-black text-slate-800 truncate">${esc(g.name)}${o.badge ? ' ' + o.badge : ''}</p>
+                    <p class="text-[10px] text-slate-400 font-bold mt-0.5">${esc(groupSchedule(g))}</p>
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                        ${chip(st.full.length, 'كامل', 'text-emerald-600')}
+                        ${chip(st.part.length, 'باقي', 'text-amber-600')}
+                        ${chip(st.none.length, 'مدفعش', 'text-rose-500')}
+                        ${chip(st.free.length + st.nothing.length, 'معفي', 'text-slate-400')}
+                        <span class="text-[10px] font-black text-indigo-600">${money(st.got)} ج</span>
+                        ${st.left > 0 ? `<span class="text-[10px] font-bold text-slate-400">· لسه ${money(st.left)} ج</span>` : ''}
+                    </div>
+                </div>
+                <span class="shrink-0 text-slate-300 text-xl font-black">‹</span>
+            </button>`;
+        }
+        function spSecHead(t, sub) {
+            return `<div class="flex items-baseline justify-between mt-1"><p class="text-xs font-black text-slate-700">${esc(t)}</p>${sub ? `<p class="text-[10px] font-bold text-slate-400">${esc(sub)}</p>` : ''}</div>`;
+        }
+        function spHomeHTML() {
+            const ym = SP.ym || spYmNow();
+            const curSel = spCurrent();
+            const curIds = curSel.list.map(g => String(g.id));
+            const todayRest = spTodayList().filter(g => curIds.indexOf(String(g.id)) < 0);
+            const others = spGroups().filter(g => spTodayList().every(t => String(t.id) !== String(g.id))).sort((a, b) => {
+                const d = spNextIn(a) - spNextIn(b);
+                if (d) return d;
+                return String(a.start || '99:99').localeCompare(String(b.start || '99:99'));
+            });
+            const curCards = curSel.list.map(g => spCard(g, ym, { bd: 'border-indigo-200' })).join('');
+            return `
+                <div class="space-y-3 pb-24">
+                    <div>
+                        <h2 class="text-lg font-black text-slate-800">دفع الحصص</h2>
+                        <p class="text-xs text-slate-400">المجموعة اللي عليها الدور، وبعدها النهاردة، وبعدها باقي الأيام</p>
+                    </div>
+                    ${spYmBar(ym)}
+                    ${curSel.list.length ? `<div class="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-2.5 space-y-2">
+                        ${spSecHead(curSel.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', curSel.list.map(g => fmtTime(g.start)).join(' · '))}
+                        ${curCards}
+                    </div>` : ''}
+                    ${todayRest.length ? `<div class="space-y-2">${spSecHead('مجموعات النهاردة', todayRest.length + ' مجموعة')}${todayRest.map(g => spCard(g, ym)).join('')}</div>` : ''}
+                    ${others.length ? `<div class="space-y-2">${spSecHead('باقي المجموعات', 'بترتيب الأيام')}${others.map(g => spCard(g, ym)).join('')}</div>` : ''}
+                    ${(!curSel.list.length && !todayRest.length && !others.length) ? '<p class="text-center text-slate-400 text-xs py-8">ضيف مجموعة فيها طلاب الأول</p>' : ''}
+                    <p class="text-[10px] text-slate-400 text-center leading-4">الرصيد هو المطلوب في الشهر ناقص اللي اتدفع. دوس على أي مجموعة تشوف مين دفع كامل، ومين باقي عليه، ومين لسه مدفعش.</p>
+                </div>`;
+        }
+        function spGroupHTML(g) {
             const ym = SP.ym, cur = spYmNow();
-            const rows = spRoster(g, SP.date);
-            let nFull = 0, nElig = 0, got = 0, left = 0;
-            const rowsHTML = rows.map(r => {
+            const st = spStats(g, ym);
+            const payRow = (r, I) => {
                 const stu = r.stu;
-                if (!stu) return `<div class="bg-slate-50 border border-slate-100 rounded-2xl p-3"><p class="text-sm font-bold text-slate-500">${esc(r.name)}</p><p class="text-[11px] text-amber-600 mt-0.5">مش مسجل في قايمة الطلاب</p></div>`;
-                const I = spInfo(stu, ym, SP.gid);
-                nElig++; got += I.paid; left += I.rem;
-                if (I.rem === 0 && I.paid > 0) nFull++;
-                let action, btn;
+                if (!I) return `<div class="bg-slate-50 border border-slate-100 rounded-2xl p-3"><p class="text-sm font-bold text-slate-500">${esc(r.name)}</p><p class="text-[11px] text-amber-600 mt-0.5">مش مسجل في قايمة الطلاب</p></div>`;
+                let btn;
                 if (I.free) { btn = `<button onclick="spOpen('${esc(String(stu.id))}')" class="shrink-0 min-w-[84px] py-2.5 px-3 rounded-xl text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-200">معفي</button>`; }
                 else if (I.rem > 0 && I.paid > 0) { btn = `<button onclick="spOpen('${esc(String(stu.id))}')" class="shrink-0 min-w-[84px] py-2.5 px-3 rounded-xl text-xs font-black bg-amber-100 text-amber-700 border border-amber-200">باقي ${money(I.rem)}</button>`; }
                 else if (I.rem > 0) { btn = `<button onclick="spOpen('${esc(String(stu.id))}')" class="shrink-0 min-w-[84px] py-2.5 px-3 rounded-xl text-xs font-black bg-rose-50 text-rose-600 border border-rose-200">دفع</button>`; }
@@ -2992,13 +3246,27 @@
                         <p class="text-[11px] text-slate-500 mt-0.5 font-bold">${payTxt}</p>
                         <p class="text-[10px] text-slate-400 mt-0.5">${attTxt}${I.due.unset.length ? ' · السعر مش محدد' : ''}</p>
                     </div>${btn}</div>`;
-            }).join('');
+            };
+            const bucket = b => {
+                const list = st[b.k];
+                if (!list.length) return '';
+                return `<div class="${b.bg} ${b.bd} border rounded-2xl p-2.5">
+                    <div class="flex items-center justify-between mb-2 px-0.5">
+                        <p class="text-[11px] font-black ${b.cls}">${esc(b.t)}</p>
+                        <p class="text-[10px] font-black ${b.cls}">${list.length}</p>
+                    </div>
+                    <div class="space-y-2">${list.map(x => payRow(x.r, x.I)).join('')}</div>
+                </div>`;
+            };
             const box = (a, v, cls) => `<div class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-center"><p class="text-[10px] font-bold text-slate-400">${a}</p><p class="text-sm font-black ${cls}">${v}</p></div>`;
             return `
                 <div class="space-y-3 pb-24">
-                    <div>
-                        <h2 class="text-lg font-black text-slate-800">دفع الحصص</h2>
-                        <p class="text-xs text-slate-400">بتجمع رصيد الشهر كله، مش حصة حصة</p>
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <h2 class="text-lg font-black text-slate-800 truncate">${esc(g.name)}</h2>
+                            <p class="text-[11px] text-slate-400 font-bold">${esc(groupSchedule(g))}</p>
+                        </div>
+                        <button onclick="spHome()" class="shrink-0 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-bold">كل المجموعات</button>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
                         <div><label class="${lblCls}">المجموعة</label>
@@ -3006,17 +3274,18 @@
                         <div><label class="${lblCls}">يوم الاستلام</label>
                             <input type="date" id="sp-date" value="${esc(SP.date)}" onchange="spDate(this.value)" class="${inputCls}"></div>
                     </div>
-                    <div class="flex items-center gap-2">
-                        <button onclick="spYmShift(-1)" class="px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 font-black">‹</button>
-                        <div class="flex-1 text-center bg-indigo-50 border border-indigo-100 rounded-xl py-2.5"><p class="text-xs font-black text-indigo-700">${esc(spYmLabel(ym))}</p></div>
-                        <button onclick="spYmShift(1)" class="px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 font-black">›</button>
-                        ${ym !== cur ? `<button onclick="spYmReset()" class="px-2.5 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">الشهر ده</button>` : ''}
-                    </div>
-                    <div class="grid grid-cols-3 gap-2">${box('دفعوا كامل', nFull + ' من ' + nElig, 'text-emerald-600')}${box('المحصّل', money(got) + ' ج', 'text-indigo-600')}${box('لسه', money(left) + ' ج', left > 0 ? 'text-amber-600' : 'text-slate-500')}</div>
+                    ${spYmBar(ym)}
+                    <div class="grid grid-cols-3 gap-2">${box('دفعوا كامل', st.full.length + ' من ' + st.n, 'text-emerald-600')}${box('المحصّل', money(st.got) + ' ج', 'text-indigo-600')}${box('لسه', money(st.left) + ' ج', st.left > 0 ? 'text-amber-600' : 'text-slate-500')}</div>
                     <button onclick="spBulkOpen()" class="w-full py-3 rounded-xl bg-emerald-600 text-white text-xs font-bold">دفع جماعي (علّم على اللي دفعوا)</button>
-                    <div class="space-y-2">${rowsHTML}</div>
+                    <div class="space-y-2">${SP_BUCKETS.map(bucket).join('')}</div>
                     <p class="text-[10px] text-slate-400 text-center leading-4">الرصيد هو المطلوب في الشهر ناقص اللي اتدفع. كل دفعة بتتسجل في المالية كإيراد على الطالب وعن شهر معين، حتى لو دفع متأخر أو مقدّم.</p>
                 </div>`;
+        }
+        function getSessionPayHTML() {
+            spEnsure();
+            if (!spGroups().length) return `<div class="space-y-4"><h2 class="text-lg font-black text-slate-800">دفع الحصص</h2><p class="text-center text-slate-400 text-xs py-8">ضيف مجموعة فيها طلاب الأول</p></div>`;
+            const g = SP.gid ? groupById(SP.gid) : null;
+            return g ? spGroupHTML(g) : spHomeHTML();
         }
 
         function spOpen(sid) {
@@ -4048,7 +4317,7 @@
         }
 
         function sessMax(g, s, col) {
-            const v = s ? Number(col === 't' ? s.maxT : s.maxH) : 0;
+            const v = s ? Number(col === 't' ? s.maxT : col === 'm' ? s.maxE : s.maxH) : 0;
             return v > 0 ? v : groupMax(g, col);
         }
 
@@ -4065,6 +4334,73 @@
         function sessIsExam(s) { return !!(s && s.exam); }
         function sessIsNoT(s) { return !!(s && s.noT); }
 
+        // اختيار الحصة: المدخل ده موجود كل يوم، حتى لو مفيش حصص النهاردة.
+        // بيختار المجموعة، وبعدها الحصة (النهاردة / حصة فاتت / الجاية) ويفتح نفس شاشة الحصة.
+        var SSPICK = { gid: null };
+
+        function sessPickOpen() {
+            const gs = gGroups().filter(g => (g.students || []).length);
+            if (!gs.length) { showToast('ضيف مجموعة فيها طلاب الأول', 'error'); return; }
+            const day = todayDayName();
+            const todays = gs.filter(g => (g.days || []).indexOf(day) !== -1);
+            const rest = gs.filter(g => todays.indexOf(g) === -1);
+            const row = (g, tag) => `<button onclick="sessPickGroup('${g.id}')" class="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-3">
+                <span class="text-xs font-bold text-slate-700 truncate">${esc(g.name)}</span>
+                <span class="text-[10px] font-bold ${tag ? 'text-violet-600' : 'text-slate-400'} shrink-0">${tag ? tag + ' · ' : ''}${grpStu((g.students || []).length)}</span></button>`;
+            openModal(`${modalHead('ابدأ الحصة')}
+                <p class="text-[11px] text-slate-500 mb-2 leading-5">اختار المجموعة، وبعدها اختار الحصة: حصة النهاردة، أو حصة فاتت، أو الجاية.</p>
+                <div class="space-y-2 max-h-[55vh] overflow-y-auto">
+                    ${todays.length ? `<p class="text-[10px] font-black text-violet-600">حصص النهاردة (${esc(day)})</p>` + todays.map(g => row(g, 'النهاردة')).join('') : ''}
+                    ${rest.length ? `<p class="text-[10px] font-black text-slate-400 mt-1">باقي المجموعات</p>` + rest.map(g => row(g, '')).join('') : ''}
+                </div>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+
+        function sessPickGroup(gid) {
+            const g = groupById(gid);
+            if (!g) return;
+            if (!(g.students || []).length) { showToast('المجموعة دي ملهاش طلاب', 'error'); return; }
+            SSPICK.gid = String(g.id);
+            const today = todayISO();
+            const past = [], seen = {};
+            let ym = today.slice(0, 7);
+            for (let i = 0; i < 3; i++) {
+                grpMonthDates(g, ym).forEach(x => { if (x.date <= today && !seen[x.date]) { seen[x.date] = 1; past.push(x); } });
+                const d = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 2, 1);
+                ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+            }
+            past.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+            const pastShown = past.slice(0, 8);
+            const upcoming = glogUpcoming(g).filter(x => x.date > today).slice(0, 2);
+            const line = (x) => {
+                const s = x.sid ? (g.sessions || []).find(z => String(z.id) === String(x.sid)) : null;
+                const exam = x.exam || (s && s.exam);
+                const noT = s && s.noT;
+                const rows = grpAttRows(g, x.date);
+                const tags = [x.date === today ? 'النهاردة' : '', exam ? 'امتحان' : '', noT ? 'من غير تسميع' : '', x.planned ? 'متوقعة' : (x.date > today ? 'جاية' : '')].filter(Boolean).join(' · ');
+                const sub = rows.length ? ('حضور متسجل ' + rows.length + ' من ' + (g.students || []).length) : 'مفيش حضور متسجل';
+                return `<button onclick="sessPickDate('${g.id}','${x.date}')" class="w-full text-right bg-white border border-slate-200 rounded-xl px-3 py-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-black text-slate-800">${esc(grpSessDay(x.date))} ${esc(fmtDate(x.date))}</span>
+                        ${tags ? `<span class="text-[9px] font-black text-violet-600 shrink-0">${esc(tags)}</span>` : ''}
+                    </div>
+                    <p class="text-[10px] text-slate-400 mt-0.5">${esc(sub)}</p>
+                </button>`;
+            };
+            openModal(`${modalHead('حصة من ' + esc(g.name))}
+                <p class="text-[11px] text-slate-500 mb-2">اختار الحصة اللي عايز تفتحها.</p>
+                <div class="space-y-2 max-h-[55vh] overflow-y-auto">
+                    ${pastShown.length ? `<p class="text-[10px] font-black text-slate-400">حصص فاتت</p>` + pastShown.map(line).join('') : '<p class="text-[11px] text-slate-400">مفيش حصص فاتت متسجلة للمجموعة دي.</p>'}
+                    ${upcoming.length ? `<p class="text-[10px] font-black text-slate-400 mt-1">الجاية</p>` + upcoming.map(line).join('') : ''}
+                </div>
+                <button onclick="sessPickOpen()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
+        }
+
+        function sessPickDate(gid, date) {
+            closeModal();
+            sessOpen(gid, date);
+        }
+
         // من شاشة الحصة لشاشة الدرجات على نفس الحصة (مسار الامتحان الرسمي)
         function sessOpenGrades() {
             const g = groupById(SS.gid);
@@ -4072,6 +4408,244 @@
             const s = sessFindSession(g, SS.date);
             GS.gid = g.id; GS.sid = s ? s.id : null;
             switchTab('grades');
+        }
+
+        // =====================================================================
+        // نقل طالب لمجموعة تانية من جوه شاشة الحصة نفسها.
+        // نفس قواعد النقل الجماعي: الحضور والدرجات والمدفوعات القديمة بتفضل
+        // على المجموعة القديمة، والمجموعة الجديدة هي اللي بتتحسب من هنا ورايح،
+        // وفيه تراجع واحد بيرجّعه.
+        // =====================================================================
+        function sessMoveEntry(eid) {
+            const g = groupById(SS.gid);
+            if (!g) return null;
+            return (g.students || []).find(st => String(st.id) === String(eid)) || null;
+        }
+        function sessMoveDup(to, entry) {
+            const stu = (entry.sid != null && studentById(entry.sid)) || resolveStudent(entry.name);
+            const sid = stu ? stu.id : (entry.sid != null ? entry.sid : null);
+            const dup = (to.students || []).find(st =>
+                (sid != null && st.sid != null && String(st.sid) === String(sid)) ||
+                String(st.name || '').trim() === String(entry.name || '').trim());
+            return { dup: dup || null, sid: sid };
+        }
+
+        function sessMoveOpen(eid) {
+            const g = groupById(SS.gid);
+            const entry = sessMoveEntry(eid);
+            if (!g || !entry) { showToast('الطالب مش في المجموعة دي', 'error'); return; }
+            const others = gGroups().filter(x => String(x.id) !== String(g.id));
+            if (!others.length) {
+                openModal(`${modalHead('مفيش مجموعة تانية')}
+                    <p class="text-sm text-slate-700 mb-1">مفيش مجموعة تانية ينقلولها.</p>
+                    <p class="text-[11px] text-slate-400 mb-4">اعمل مجموعة جديدة الأول، وبعدها انقله.</p>
+                    <button onclick="closeModal()" class="w-full bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">تمام</button>`);
+                return;
+            }
+            openModal(`${modalHead('نقل ' + esc(entry.name))}
+                <p class="text-[11px] text-slate-500 mb-3">من <b class="text-slate-700">${esc(g.name)}</b> · اختار المجموعة الجديدة:</p>
+                <div class="space-y-2 max-h-[50vh] overflow-y-auto">${others.map(x => `<button onclick="sessMoveConfirm('${esc(String(eid))}','${esc(String(x.id))}')" class="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-3">
+                    <span class="text-xs font-bold text-slate-700 truncate">${esc(x.name)}</span>
+                    <span class="text-[10px] font-bold text-slate-400 shrink-0">${x.subject ? esc(x.subject) + ' · ' : ''}${grpStu((x.students || []).length)}</span></button>`).join('')}</div>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+
+        function sessMoveConfirm(eid, toGid) {
+            const g = groupById(SS.gid), to = groupById(toGid);
+            const entry = sessMoveEntry(eid);
+            if (!g || !to || !entry) return;
+            const chk = sessMoveDup(to, entry);
+            if (chk.dup) {
+                openModal(`${modalHead('الطالب موجود هناك')}
+                    <p class="text-sm text-slate-700 leading-6"><b>${esc(entry.name)}</b> موجود في <b>${esc(to.name)}</b> أصلاً، فمش محتاج ينقل.</p>
+                    <button onclick="sessMoveOpen('${esc(String(eid))}')" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">اختار مجموعة تانية</button>
+                    <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">تمام</button>`);
+                return;
+            }
+            const pend = sessPendingFor(g, sessFindSession(g, SS.date), eid);
+            openModal(`${modalHead('تأكيد نقل ' + esc(entry.name))}
+                <p class="text-sm text-slate-700 leading-6">تنقل <b>${esc(entry.name)}</b> من <b>${esc(g.name)}</b> لـ <b>${esc(to.name)}</b>؟</p>
+                ${pend.any ? `<div class="bg-emerald-50 border border-emerald-100 rounded-2xl p-3 mt-2"><p class="text-[11px] font-bold text-emerald-800 leading-5">فيه ${[pend.att !== null ? 'حضور' : '', pend.t !== null ? 'تسميع' : '', pend.v !== null ? 'واجب' : ''].filter(Boolean).join(' و')} اتكتب في الحصة دي — هيتحفظ على ${esc(g.name)} قبل النقل، مش هيضيع.</p></div>` : ''}
+                <div class="bg-amber-50 border border-amber-100 rounded-2xl p-3 my-3">
+                    <p class="text-[11px] font-bold text-amber-800 leading-5">حضوره ودرجاته ومدفوعاته القديمة بتفضل على ${esc(g.name)} زي ما هي. من هنا ورايح بيتسجل على ${esc(to.name)}، وسعر ${esc(to.name)} هو اللي بيتحسب عليه من الشهر ده. ولو كنت لسه بتسجل الحصة دي، هيتشال من الشاشة.</p>
+                </div>
+                <button onclick="sessMoveDo('${esc(String(eid))}','${esc(String(to.id))}')" class="w-full bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">أيوه، انقله</button>
+                <button onclick="sessMoveOpen('${esc(String(eid))}')" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
+        }
+
+        // اللي اتكتب للطالب في الحصة المفتوحة ولسه ماتحفظش (حضور/تسميع/واجب)
+        function sessPendingFor(g, s, eid) {
+            const st = (g.students || []).find(x => String(x.id) === String(eid));
+            if (!st) return { any: false };
+            const rows = grpAttRows(g, SS.date);
+            const saved = rows.find(a => (a.studentId != null && st.sid != null && String(a.studentId) === String(st.sid)) || nameKey(a.studentName) === nameKey(st.name));
+            const curAtt = SS.att[eid] || 'حاضر';
+            const att = (curAtt !== (saved ? saved.status : 'حاضر')) ? curAtt : null;
+            let t = null, v = null;
+            if (s && sessTEditable(g, s)) {
+                const val = SS.t[eid];
+                if (val !== undefined && String(val) !== '') {
+                    const cur = getCell(g, s, st, 't');
+                    if (String(val) !== String(cur === '' ? '' : cur)) t = val;
+                }
+            }
+            const vv = SS.v[eid];
+            if (vv !== undefined && String(vv) !== '') {
+                const cur = s ? getCell(g, s, st, 'v') : '';
+                if (String(vv) !== String(cur === '' ? '' : cur)) v = vv;
+            }
+            return { any: att !== null || t !== null || v !== null, att: att, t: t, v: v, st: st };
+        }
+
+        // بيحفظ اللي اتكتب للطالب ده بس، بنفس شكل حفظ الحصة، قبل ما يخرج من المجموعة
+        function sessSaveOne(gid, date, eid) {
+            const gs = gGroups();
+            const g = gs.find(x => String(x.id) === String(gid));
+            if (!g) return 0;
+            const st = (g.students || []).find(x => String(x.id) === String(eid));
+            if (!st) return 0;
+            let s = (g.sessions || []).find(x => String(x.date) === String(date));
+            if (!s) {
+                s = { id: uid(), date: date, maxT: groupMax(g, 't'), maxH: groupMax(g, 'h') };
+                g.sessions = g.sessions || [];
+                g.sessions.push(s);
+                DB.set('gradegroups', gs);
+            }
+            let n = 0;
+            // الحضور: صف واحد للطالب ده بنفس شكل شاشة الحضور
+            const all = DB.get('attendance');
+            const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
+            const out = all.filter(a => !(String(a.groupId) === String(g.id) && a.date === date &&
+                ((a.studentId != null && stu && String(a.studentId) === String(stu.id)) || nameKey(a.studentName) === nameKey(st.name))));
+            out.push({
+                id: Date.now(),
+                studentName: st.name,
+                studentId: stu ? stu.id : null,
+                subject: (g.subject || '').trim(),
+                status: (SS.att[eid] || 'حاضر'),
+                date: date,
+                groupId: g.id,
+                groupName: g.name
+            });
+            DB.set('attendance', out);
+            n++;
+            // الدرجات: نفس setCell
+            const tOpen = sessTEditable(g, s);
+            ['t', 'v'].forEach(col => {
+                if (col === 't' && !tOpen) return;
+                const val = SS[col][eid];
+                if (val === undefined || String(val) === '') return;
+                const cur = getCell(g, s, st, col);
+                if (String(cur) === String(val)) return;
+                setCell(g, s, st, col, Number(val));
+                n++;
+            });
+            return n;
+        }
+
+        // نواة النقل: نفس العملية للاتجاهين (من الحصة بره، أو من مجموعة تانية لهنا)
+        function moveStudentCore(fromGid, eid, toGid) {
+            const groups = gGroups();
+            const fg = groups.find(x => String(x.id) === String(fromGid));
+            const tg = groups.find(x => String(x.id) === String(toGid));
+            if (!fg || !tg) return { ok: false, why: 'مش لاقي المجموعة، اقفل وافتح تاني' };
+            if (String(fg.id) === String(tg.id)) return { ok: false, why: 'الطالب في المجموعة دي أصلاً' };
+            const entry = (fg.students || []).find(st => String(st.id) === String(eid));
+            if (!entry) return { ok: false, why: 'الطالب مش في المجموعة دي' };
+            const chk = sessMoveDup(tg, entry);
+            if (chk.dup) return { ok: false, why: 'الطالب ده موجود في ' + tg.name + ' أصلاً' };
+            ensureBackup();
+            fg.students = (fg.students || []).filter(st => String(st.id) !== String(eid));
+            tg.students = tg.students || [];
+            tg.students.push({ id: entry.id, sid: chk.sid, name: entry.name });
+            lsSet('gradegroups', groups);
+            const log = { ts: Date.now(), date: todayISO(), fromGid: String(fg.id), fromName: fg.name, toGid: String(tg.id), toName: tg.name, moved: [{ eid: String(entry.id), sid: chk.sid, name: entry.name }], skipped: [] };
+            bulkSetLast(log);
+            return { ok: true, from: fg, to: tg, entry: entry, log: log };
+        }
+
+        function sessMoveDone(r, savedN) {
+            const hasSession = (r.to.sessions || []).some(s => String(s.date) === String(SS.date));
+            openModal(`${modalHead('اتنقل')}
+                <p class="text-sm text-slate-700 leading-6">اتنقل <b>${esc(r.entry.name)}</b> من <b>${esc(r.from.name)}</b> لـ <b>${esc(r.to.name)}</b>.</p>
+                ${savedN ? `<div class="bg-emerald-50 border border-emerald-100 rounded-2xl p-3 mt-2"><p class="text-[11px] font-bold text-emerald-800 leading-5">اللي كتبته له في الحصة دي اتحفظ على ${esc(r.from.name)} قبل ما ينقل، فمفيش حاجة ضاعت.</p></div>` : ''}
+                <div class="bg-slate-50 border border-slate-100 rounded-2xl p-3 my-3">
+                    <p class="text-[11px] text-slate-600 leading-5">حضوره ودرجاته القديمة مكانوا اتلمسوا. لو ده مش اللي قصدته، ترجعه في ثانية.</p>
+                </div>
+                <button onclick="bulkUndo()" class="w-full bg-white border border-rose-200 text-rose-600 py-3 rounded-xl text-xs font-bold">تراجع، رجّعه لـ ${esc(r.from.name)}</button>
+                ${hasSession ? `<button onclick="sessJumpTo('${esc(String(r.to.id))}')" class="w-full mt-2 bg-white border border-indigo-200 text-indigo-600 py-3 rounded-xl text-xs font-bold">افتح حصة ${esc(r.to.name)} في نفس اليوم</button>` : ''}
+                <button onclick="closeModal()" class="w-full mt-2 bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">تمام</button>`);
+        }
+
+        function sessMoveDo(eid, toGid) {
+            const g = groupById(SS.gid), s = sessFindSession(g, SS.date), entry = sessMoveEntry(eid);
+            const to = groupById(toGid);
+            if (!g || !to || !entry) { showToast('مش لاقي المجموعة، اقفل وافتح تاني', 'error'); return; }
+            const chk = sessMoveDup(to, entry);
+            if (chk.dup) { showToast('الطالب ده موجود في ' + to.name + ' أصلاً', 'error'); return; }
+            // اللي اتكتب له في الحصة دي بيتحفظ على المجموعة القديمة الأول، ما بيرميش
+            const pend = sessPendingFor(g, s, eid);
+            const savedN = pend.any ? sessSaveOne(SS.gid, SS.date, eid) : 0;
+            const r = moveStudentCore(SS.gid, eid, toGid);
+            if (!r.ok) { showToast(r.why, 'error'); return; }
+            // بقى مش من أهل الحصة دي، وخاناته اتحفظت خلاص
+            try { delete SS.att[eid]; delete SS.t[eid]; delete SS.v[eid]; sessSaveDraft(); } catch (e) { }
+            closeModal();
+            renderContent();
+            sessMoveDone(r, savedN);
+        }
+
+        // الاتجاه التاني: طالب من مجموعة تانية بيتنقل للمجموعة اللي فاتحة الحصة
+        function sessPullOpen() {
+            const g = groupById(SS.gid);
+            if (!g) return;
+            const others = gGroups().filter(x => String(x.id) !== String(g.id) && (x.students || []).length);
+            if (!others.length) { showToast('مفيش مجموعات تانية فيها طلاب', 'error'); return; }
+            openModal(`${modalHead('نقل طالب لـ ' + esc(g.name))}
+                <p class="text-[11px] text-slate-500 mb-3">الطالب جاي من أي مجموعة؟</p>
+                <div class="space-y-2 max-h-[50vh] overflow-y-auto">${others.map(x => `<button onclick="sessPullGroup('${esc(String(x.id))}')" class="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-3">
+                    <span class="text-xs font-bold text-slate-700 truncate">${esc(x.name)}</span>
+                    <span class="text-[10px] font-bold text-slate-400 shrink-0">${x.subject ? esc(x.subject) + ' · ' : ''}${grpStu((x.students || []).length)}</span></button>`).join('')}</div>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+
+        function sessPullGroup(gid) {
+            const g = groupById(SS.gid), from = groupById(gid);
+            if (!g || !from) return;
+            openModal(`${modalHead('طالب من ' + esc(from.name))}
+                <p class="text-[11px] text-slate-500 mb-3">اختار الطالب اللي هينقل لـ <b class="text-slate-700">${esc(g.name)}</b>:</p>
+                <div class="space-y-2 max-h-[50vh] overflow-y-auto">${(from.students || []).map(st => `<button onclick="sessPullConfirm('${esc(String(from.id))}','${esc(String(st.id))}')" class="w-full text-right bg-white border border-slate-200 rounded-xl px-3 py-3">
+                    <span class="text-xs font-bold text-slate-700">${esc(st.name)}</span></button>`).join('')}</div>
+                <button onclick="sessPullOpen()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
+        }
+
+        function sessPullConfirm(fromGid, eid) {
+            const g = groupById(SS.gid), from = groupById(fromGid);
+            const entry = from && (from.students || []).find(st => String(st.id) === String(eid));
+            if (!g || !from || !entry) return;
+            const chk = sessMoveDup(g, entry);
+            if (chk.dup) { showToast(entry.name + ' موجود في ' + g.name + ' أصلاً', 'error'); return; }
+            openModal(`${modalHead('تأكيد نقل ' + esc(entry.name))}
+                <p class="text-sm text-slate-700 leading-6">تنقل <b>${esc(entry.name)}</b> من <b>${esc(from.name)}</b> لـ <b>${esc(g.name)}</b>؟</p>
+                <div class="bg-amber-50 border border-amber-100 rounded-2xl p-3 my-3">
+                    <p class="text-[11px] font-bold text-amber-800 leading-5">حضوره ودرجاته ومدفوعاته القديمة بتفضل على ${esc(from.name)} زي ما هي. من هنا ورايح بيتسجل على ${esc(g.name)}، وسعر ${esc(g.name)} هو اللي بيتحسب عليه من الشهر ده.</p>
+                </div>
+                <button onclick="sessPullDo('${esc(String(from.id))}','${esc(String(eid))}')" class="w-full bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">أيوه، انقله</button>
+                <button onclick="sessPullGroup('${esc(String(from.id))}')" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
+        }
+
+        function sessPullDo(fromGid, eid) {
+            const r = moveStudentCore(fromGid, eid, SS.gid);
+            if (!r.ok) { showToast(r.why, 'error'); return; }
+            closeModal();
+            sessOpen(SS.gid, SS.date);   // القايمة بتتبني من جديد والطالب بقى فيها، والمسودة بتفضل زي ما هي
+            sessMoveDone(r);
+        }
+
+        function sessJumpTo(gid) {
+            const d = SS.date;
+            closeModal();
+            sessOpen(gid, d);
         }
 
         function sessSummary() {
@@ -4123,7 +4697,7 @@
                 const stus = g.students || [];
                 const nT = stus.filter(x => SS.t[x.id] !== undefined && String(SS.t[x.id]) !== '').length;
                 const nV = stus.filter(x => SS.v[x.id] !== undefined && String(SS.v[x.id]) !== '').length;
-                const head = sessIsExam(s) ? 'امتحان · درجة الامتحان من ' + sessMax(g, s, 't')
+                const head = sessIsExam(s) ? 'امتحان · درجة الامتحان من ' + sessMax(g, s, 'm')
                     : sessIsNoT(s) ? 'من غير تسميع · واجب من ' + sessMax(g, s, 'h')
                     : 'تسميع من ' + sessMax(g, s, 't') + ' · واجب من ' + sessMax(g, s, 'h');
                 line.innerText = head + (sessTEditable(g, s) ? ' · متسجل ' + nT + ' تسميع و' + nV + ' واجب' : ' · متسجل ' + nV + ' واجب');
@@ -4207,7 +4781,7 @@
             if (!g) return '<div class="p-6 text-center text-sm font-bold text-slate-500">مفيش حصة مفتوحة</div>';
             const d = SS.date;
             const s = sessFindSession(g, d);
-            const maxT = sessMax(g, s, 't'), maxH = sessMax(g, s, 'h');
+            const maxT = sessMax(g, s, 't'), maxH = sessMax(g, s, 'h'), maxE = sessMax(g, s, 'm');
             const isExam = sessIsExam(s), noT = sessIsNoT(s), tOpen = sessTEditable(g, s);
             const stus = g.students || [];
             const st = sessSummary();
@@ -4240,31 +4814,37 @@
                         <div class="bg-rose-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-rose-600">غايب</p><p id="ss-a" class="text-base font-black text-rose-700">${st.a}</p></div>
                     </div>
                     <div class="flex items-center justify-between gap-2 mt-2">
-                        <p id="ss-gcount" class="text-[10px] font-bold text-slate-400">${isExam ? 'امتحان · درجة الامتحان من ' + maxT : noT ? 'من غير تسميع · واجب من ' + maxH : 'تسميع من ' + maxT + ' · واجب من ' + maxH} · متسجل ${isExam ? st.nV + ' واجب' : noT ? st.nV + ' واجب' : st.nT + ' تسميع و' + st.nV + ' واجب'}</p>
+                        <p id="ss-gcount" class="text-[10px] font-bold text-slate-400">${isExam ? 'امتحان · درجة الامتحان من ' + maxE : noT ? 'من غير تسميع · واجب من ' + maxH : 'تسميع من ' + maxT + ' · واجب من ' + maxH} · متسجل ${isExam ? st.nV + ' واجب' : noT ? st.nV + ' واجب' : st.nT + ' تسميع و' + st.nV + ' واجب'}</p>
                         <button onclick="sessAllPresent()" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl shrink-0">الكل حاضر</button>
                     </div>
                     ${isExam ? `<div class="mt-2 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2">
-                        <p class="text-[10px] font-black text-amber-800 leading-4">★ حصة امتحان: خانة التسميع في الحصة دي هي درجة الامتحان، ومقفولة هنا ومش هتتغير من الشاشة دي.</p>
+                        <p class="text-[10px] font-black text-amber-800 leading-4">★ حصة امتحان: درجة الامتحان بتتسجل في خانة «امتحان (م)» في شاشة الدرجات. الدرجات القديمة اللي اتسجلت في التسميع لسه ظاهرة زي ما هي.</p>
                         <button onclick="sessOpenGrades()" class="mt-1.5 text-[10px] font-black text-amber-700 underline">سجّل درجة الامتحان من شاشة الدرجات</button>
                     </div>` : ''}
                     ${noT ? `<div class="mt-2 bg-violet-50 border border-violet-100 rounded-xl px-2.5 py-2">
                         <p class="text-[10px] font-black text-violet-700 leading-4">◦ الحصة دي من غير تسميع: الواجب بس، ومفيش خانة تسميع فيها.</p>
                     </div>` : ''}
                     ${SS.savedAt ? `<p class="text-[10px] font-black text-emerald-600 mt-2">✓ اتحفظت الحصة</p>` : ''}
+                    ${gGroups().filter(x => String(x.id) !== String(g.id) && (x.students || []).length).length ? `<button onclick="sessPullOpen()" class="mt-2 w-full text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-user-plus text-[9px] ml-1"></i>نقل طالب من مجموعة تانية لـ هنا</button>` : ''}
+                    ${bulkBarHTML(g)}
                 </div>
 
                 ${stus.map((x, i) => `<div class="bg-white border border-slate-100 rounded-2xl p-2.5 shadow-sm">
                     <div class="flex items-center justify-between gap-2">
                         <span class="text-sm font-black text-slate-800 truncate">${i + 1}. ${esc(x.name)}</span>
-                        <button onclick="grpPayOpen('${g.id}','${esc(String(x.sid == null ? '' : x.sid))}')" class="text-[11px] font-black text-indigo-600 bg-indigo-50 border border-indigo-100 px-2.5 py-1.5 rounded-xl shrink-0"><i class="fa-solid fa-coins text-[9px] ml-1"></i>دفع</button>
+                        <span class="flex items-center gap-1.5 shrink-0">
+                            <button onclick="sessMoveOpen('${x.id}')" class="text-[11px] font-black text-violet-600 bg-violet-50 border border-violet-100 px-2.5 py-1.5 rounded-xl"><i class="fa-solid fa-right-left text-[9px] ml-1"></i>نقل</button>
+                            <button onclick="grpPayOpen('${g.id}','${esc(String(x.sid == null ? '' : x.sid))}')" class="text-[11px] font-black text-indigo-600 bg-indigo-50 border border-indigo-100 px-2.5 py-1.5 rounded-xl"><i class="fa-solid fa-coins text-[9px] ml-1"></i>دفع</button>
+                        </span>
                     </div>
                     <div class="grid grid-cols-3 gap-1.5 mt-2">
                         ${chip(x.id, 'حاضر')}${chip(x.id, 'متأخر')}${chip(x.id, 'غائب')}
                     </div>
                     <div class="grid ${noT ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5 mt-2">
                         ${isExam ? (() => {
-                            const exv = s ? getCell(g, s, x, 't') : '';
-                            return `<div><p class="text-[10px] font-bold text-amber-600 mb-1">درجة الامتحان <span class="text-amber-400">/${maxT}</span></p>
+                            const ec = s ? examCell(g, s, x) : { v: '', mx: maxE };
+                            const exv = ec.v;
+                            return `<div><p class="text-[10px] font-bold text-amber-600 mb-1">درجة الامتحان <span class="text-amber-400">/${ec.mx}</span></p>
                                 <div class="w-full h-12 rounded-xl border border-amber-200 bg-amber-50 flex items-center justify-center text-lg font-black text-amber-800">${exv === '' || exv == null ? '—' : esc(String(exv))}</div></div>`;
                         })() : noT ? '' : `<div><p class="text-[10px] font-bold text-slate-500 mb-1">تسميع <span class="text-slate-300">/${maxT}</span></p>${num(x.id, 't', maxT)}</div>`}
                         <div><p class="text-[10px] font-bold text-slate-500 mb-1">واجب <span class="text-slate-300">/${maxH}</span></p>${num(x.id, 'v', maxH)}</div>
@@ -4382,6 +4962,19 @@
             return Object.keys(m).map(k => m[k]);
         }
         // كل سجلات الحضور من غير تكرار: صف واحد لكل طالب في كل يوم لكل مجموعة (الأحدث بيفوز)
+        // اسم المادة في سطر الحضور: لو مش متسجلة (سجلات قديمة أو مجموعة من غير مادة)
+        // بنعرض اسم المجموعة بدالها، وعمرها ما تطلع "undefined" على الشاشة.
+        function attLabel(a) {
+            const sub = String((a && a.subject) || '').trim();
+            if (sub) return sub;
+            const grp = String((a && a.groupName) || '').trim();
+            return grp;
+        }
+        function attLine(a) {
+            const l = attLabel(a);
+            return (l ? esc(l) + ' - ' : '') + esc(String((a && a.date) || ''));
+        }
+
         function attFlat(rows) {
             const m = {};
             (rows || []).forEach(a => {
@@ -4551,13 +5144,18 @@
                 </div>`);
         }
         function openSessionAtt(gid, date) { closeModal(); setTimeout(() => grpAttOpen(gid, date), 120); }
-        function goSessionGrades(gid, sid) { GS.gid = gid; GS.sid = sid; GS.active = null; GS.col = 't'; GS.view = 'entry'; closeModal(); switchTab('grades'); }
+        function goSessionGrades(gid, sid) {
+            GS.gid = gid; GS.sid = sid; GS.active = null; GS.view = 'entry';
+            const gg = groupById(gid), ss = gg && (gg.sessions || []).find(x => String(x.id) === String(sid));
+            GS.col = (ss && ss.exam) ? 'm' : 't';
+            closeModal(); switchTab('grades');
+        }
         function grpPayOpen(gid, sid) {
             const g = groupById(gid); if (!g) return;
             SP.gid = g.id; SP.ym = spYmNow(); SP.date = todayISO();
             spOpen(sid);
         }
-        function grpPayTab(gid) { SP.gid = gid; SP.ym = spYmNow(); SP.date = null; switchTab('sessionpay'); }
+        function grpPayTab(gid) { SP.gid = gid; SP.ym = spYmNow(); SP.date = null; SP.gotoGid = true; switchTab('sessionpay'); SP.gotoGid = false; }
 
         // شكل الكروت الجديد (زي الصورة اللي بعتها): كارت غامق، إطار ملوّن، فاصل متقطّع،
         // ونصين: يمين فيه عدد الطلاب واسم المجموعة والبادج، وشمال فيه الأيام والوقت والسعر.
@@ -4793,11 +5391,21 @@
         // بيستخدم نفس حساب studentStreaks عشان يبقى نفس المعنى اللي كان في الرئيسية.
         function grpAbsStreaks(g) {
             const out = [];
+            const G = attIndex()[String(g.id)];
+            if (!G || G.dates.length < 2) return out;
             (g.students || []).forEach(st => {
                 const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
                 if (!stu) return;
-                const hit = studentStreaks(stu).find(x => String(x.g.id) === String(g.id));
-                if (hit) out.push({ stu: stu, st: st, dates: hit.dates, n: hit.n });
+                const sid = String(stu.id), nm = nameKey(stu.name || '');
+                let run = [];
+                G.dates.forEach(d => {
+                    const day = G.rows[d];
+                    const row = day ? (day.sid[sid] || day.nm[nm]) : null;
+                    if (!row) return;
+                    if (row.status === 'غائب') run.push(d);
+                    else run = [];
+                });
+                if (run.length >= 2) out.push({ stu: stu, st: st, dates: run.slice(), n: run.length });
             });
             out.sort((a, b) => String(b.dates[b.dates.length - 1]).localeCompare(String(a.dates[a.dates.length - 1])));
             return out;
@@ -4845,15 +5453,27 @@
         }
         // مقياس الخانة في الحصة (لو الحصة مغيّرة مقياسها) وإلا مقياس المجموعة
         const ptsColMax = (g, s, col) => {
-            const v = Number(col === 't' ? s.maxT : s.maxH);
+            const v = Number(col === 't' ? s.maxT : col === 'm' ? s.maxE : s.maxH);
             if (v > 0) return v;
-            const d = Number(col === 't' ? g.maxT : g.maxH);
-            return d > 0 ? d : 10;
+            const d = Number(col === 't' ? g.maxT : col === 'm' ? g.maxE : g.maxH);
+            return d > 0 ? d : (col === 'm' ? 30 : 10);
         };
-        // سطر الدرجات: الحصة اللي من غير تسميع بتظهر بالواجب بس
-        function markPairText(m, t, v) {
+        // سطر الدرجات: الحصة اللي من غير تسميع بتظهر بالواجب بس، والامتحان بيظهر في خانته
+        function markPairText(m, t, v, ex) {
             const noT = !!(m && m.s && m.s.noT);
-            return (noT ? '' : 'تسميع ' + esc(String(t)) + ' · ') + 'واجب ' + esc(String(v));
+            const isExam = !!(m && m.s && m.s.exam);
+            const parts = [];
+            if (!noT && !isExam) parts.push('تسميع ' + esc(String(t)));
+            if (ex != null && String(ex) !== '') parts.push('امتحان ' + esc(String(ex)));
+            parts.push('واجب ' + esc(String(v)));
+            return parts.join(' · ');
+        }
+        // نص درجة الامتحان بحدها الأقصى الصح
+        function examText(m) {
+            if (!m || m.exam === '' || m.exam == null) return '';
+            if (m.exam === MARKS.X) return 'صفر';
+            if (m.exam === MARKS.ABS || m.exam === MARKS.OTHER) return '—';
+            return m.exam + ' من ' + m.maxE;
         }
         // كل درجة بتتحول لنسبتها من 10 عشان التسميع والواجب يتوازنوا
         const ptsToTen = (v, m) => (v == null || !(m > 0)) ? 0 : Math.round((v / m) * 100) / 10;
@@ -4879,7 +5499,11 @@
                     if (!s) return; // يوم حضور بس، مفيش درجات
                     const t = ptsNum(getCell(g, s, st, 't'));
                     const h = ptsNum(getCell(g, s, st, 'h'));
-                    if (t != null && !s.noT) { if (s.exam) ex += ptsToTen(t, ptsColMax(g, s, 't')); else rec += ptsToTen(t, ptsColMax(g, s, 't')); }
+                    const m = ptsNum(getCell(g, s, st, 'm'));
+                    // الامتحان: خانة الامتحان الأول، ولو مفيش نرجع لدرجة التسميع في حصص الامتحان القديمة
+                    if (m != null) ex += ptsToTen(m, ptsColMax(g, s, 'm'));
+                    else if (s.exam && t != null && !s.noT) ex += ptsToTen(t, ptsColMax(g, s, 't'));
+                    if (t != null && !s.noT && !s.exam) rec += ptsToTen(t, ptsColMax(g, s, 't'));
                     if (h != null) home += ptsToTen(h, ptsColMax(g, s, 'h'));
                 });
                 // النقاط بتتقرب لأقرب رقم صحيح، والمجموع = مجموع الأجزاء المقربة
@@ -5358,7 +5982,24 @@
             renderContent(); openGroupRoster(g.id); showToast('تمت إضافة الطلاب');
         }
 
+        // حذف من المجموعة: مش بيمسح الطالب نفسه ولا درجاته، فالتأكيد بيقول كده.
         function grpRemove(stId) {
+            const g = groupById(GS.gid);
+            if (!g) return;
+            const st = (g.students || []).find(x => String(x.id) === String(stId));
+            if (!st) return;
+            const book = gBook();
+            const nG = (g.sessions || []).filter(s => { const c = book[cellKey(g, s, st)]; return c && (c.t != null || c.v != null || c.h != null || c.m != null); }).length;
+            openModal(`${modalHead('حذف من المجموعة')}
+                <p class="text-sm text-slate-700 mb-1">تشيل <b>${esc(st.name)}</b> من <b>${esc(g.name)}</b>؟</p>
+                <div class="bg-slate-50 border border-slate-100 rounded-2xl p-3 my-3">
+                    <p class="text-[11px] text-slate-600 leading-5">${nG ? 'درجاته في ' + arNum(nG, 'حصة', 'حصتين', 'حصص') + ' ' : 'درجاته '}وحضوره اللي اتسجلوا في المجموعة دي بيفضلوا محفوظين زي ما هم. ومش بيتشال من قايمة الطلاب.</p>
+                </div>
+                <button onclick="doGrpRemove('${esc(String(st.id))}')" class="w-full bg-rose-600 hover:bg-rose-700 text-white py-3 rounded-xl text-xs font-bold shadow-md shadow-rose-200">أيوه، شيله من المجموعة</button>
+                <button onclick="openGroupRoster('${esc(String(g.id))}')" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+
+        function doGrpRemove(stId) {
             const groups = gGroups();
             const g = groups.find(x => String(x.id) === String(GS.gid));
             if (!g) return;
@@ -5501,7 +6142,7 @@
             if (val === '' || val == null) delete b[k][col]; else b[k][col] = val;
             const alt = col === 'v' ? 'h' : (col === 'h' ? 'v' : null);
             if (alt) delete b[k][alt];
-            if (b[k].t == null && b[k].v == null && b[k].h == null) delete b[k];
+            if (b[k].t == null && b[k].v == null && b[k].h == null && b[k].m == null) delete b[k];
             lsSet('gradebook', b);
         }
 
@@ -5519,12 +6160,22 @@
             });
             if (changed) lsSet('gradebook', b);
         }
-        function maxOf(s, col) { return Number(col === 't' ? s.maxT : s.maxH) || 10; }
+        // الحد الأقصى للخانة: التسميع والواجب من إعدادات الحصة، والامتحان من إعدادها هي (افتراضي 30)
+        function maxOf(s, col) {
+            if (col === 'm') return Number(s && s.maxE) || 30;
+            return Number(col === 't' ? s.maxT : s.maxH) || 10;
+        }
+        // درجة الامتحان في حصة: خانة الامتحان الأول، وبعدها خانة التسميع (حصص اتسجلت قبل ما الخانة تتضاف)
+        function examCell(g, s, st) {
+            const mv = getCell(g, s, st, 'm');
+            if (mv !== '') return { v: mv, mx: maxOf(s, 'm') };
+            return { v: getCell(g, s, st, 't'), mx: maxOf(s, 't') };
+        }
 
         // مقياس المجموعة الافتراضي للحصص الجديدة (الواجب عند يحيى من 20، والتسميع من 10)
         function groupMax(g, col) {
-            const v = Number(g ? (col === 't' ? g.maxT : g.maxH) : 0);
-            return v > 0 ? v : (col === 't' ? 10 : 20);
+            const v = Number(g ? (col === 't' ? g.maxT : col === 'm' ? g.maxE : g.maxH) : 0);
+            return v > 0 ? v : (col === 't' ? 10 : col === 'm' ? 30 : 20);
         }
 
         // المقياس الغالب لعمود جوه مجموعة (لو الخانات بمقاسات مختلفة، ناخد الأكتر)
@@ -5685,22 +6336,24 @@
                     <button onclick="openSessionModal()" class="mt-3 bg-violet-600 text-white px-4 py-2 rounded-xl text-xs font-bold">إضافة حصة</button></div></div>`;
             }
             const noT = !!(s && s.noT);
-            if (noT) GS.col = 'h';                 // حصة من غير تسميع: الخانة الوحيدة هي الواجب
-            const col = noT ? 'h' : GS.col;
+            const isExam = !!(s && s.exam);
+            const col = gEffCol(s);
+            const colName = col === 't' ? 'تسميع' : col === 'm' ? 'امتحان' : 'واجب';
             const colBar = `
                 <div class="flex items-center gap-2">
                     <div class="flex bg-slate-100 rounded-xl p-1 text-xs font-bold flex-1">
                         ${noT
-                            ? `<span class="flex-1 py-1.5 rounded-lg bg-white text-slate-400 shadow text-center line-through">تسميع (ت)</span>
-                               <span class="flex-1 py-1.5 rounded-lg bg-white text-indigo-600 shadow text-center">واجب (و)</span>`
-                            : `<button id="g-col-t" onclick="gCol('t')" class="flex-1 py-1.5 rounded-lg ${col === 't' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}">تسميع (ت)</button>
-                               <button id="g-col-h" onclick="gCol('h')" class="flex-1 py-1.5 rounded-lg ${col === 'h' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}">واجب (و)</button>`}
+                            ? `<span class="flex-1 py-1.5 rounded-lg text-slate-400 text-center line-through">تسميع (ت)</span>`
+                            : `<button id="g-col-t" onclick="gCol('t')" class="flex-1 py-1.5 rounded-lg ${col === 't' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}">تسميع (ت)</button>`}
+                        <button id="g-col-h" onclick="gCol('h')" class="flex-1 py-1.5 rounded-lg ${col === 'h' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}">واجب (و)</button>
+                        <button id="g-col-m" onclick="gCol('m')" class="flex-1 py-1.5 rounded-lg ${col === 'm' ? 'bg-white text-amber-600 shadow' : 'text-slate-500'}">امتحان (م)</button>
                     </div>
                     <button onclick="openSessionModal('${s.id}')" class="shrink-0 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600">من ${maxOf(s, col)} <i class="fa-solid fa-pen text-[10px] mr-1"></i></button>
                 </div>
                 ${noT ? '<p class="text-[11px] font-bold text-violet-700 bg-violet-50 border border-violet-100 rounded-xl px-2.5 py-2">◦ لا يوجد تسميع: الحصة بتتحسب حصة عادية، ودرجة الواجب بس — ومش بتنقص تسميع لحد</p>' : ''}
-                ${col === 't' && s.exam ? '<p class="text-[11px] text-amber-600 font-bold">★ هذه الحصة امتحان: لا تدخل في متوسط التسميع وتظهر نسبتها في الملخص</p>' : ''}`;
-            const bulkBar = `<button onclick="gBulkOpen()" class="w-full py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-black flex items-center justify-center gap-1.5"><i class="fa-solid fa-check-double"></i> الدرجة النهائية جماعي (${noT ? 'واجب' : (col === 't' ? 'تسميع' : 'واجب')} من ${maxOf(s, col)})</button>`;
+                ${isExam ? '<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-2.5 py-2">★ حصة امتحان: سجّل الدرجة في خانة «امتحان (م)» — وخانة التسميع هنا للعرض بس</p>' : ''}
+                ${col === 'm' ? '<p class="text-[11px] font-bold text-slate-500">خانة الامتحان اختيارية: سيبها فاضية لو الحصة دي مفيش فيها امتحان</p>' : ''}`;
+            const bulkBar = `<button onclick="gBulkOpen()" class="w-full py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-black flex items-center justify-center gap-1.5"><i class="fa-solid fa-check-double"></i> الدرجة النهائية جماعي (${colName} من ${maxOf(s, col)})</button>`;
             const rows = g.students.map((st, i) => {
                 const v = getCell(g, s, st, col);
                 const act = String(GS.active) === String(st.id);
@@ -5719,9 +6372,9 @@
         function gBulkOpen() {
             const g = curGroup(), s = curSession(g);
             if (!g || !s) { showToast('اختار حصة الأول', 'error'); return; }
-            const col = (s.noT ? 'h' : GS.col);
+            const col = gEffCol(s);
             const mx = maxOf(s, col);
-            const colName = col === 't' ? 'تسميع' : 'واجب';
+            const colName = col === 't' ? 'تسميع' : col === 'm' ? 'امتحان' : 'واجب';
             if (!g.students.length) { showToast('مفيش طلاب في المجموعة', 'error'); return; }
             const markLabel = (v) => v === '' ? 'مفيش درجة' : (v === MARKS.X ? 'صفر' : (v === MARKS.ABS ? 'غياب' : (v === MARKS.OTHER ? 'مجموعة تانية' : v + ' من ' + mx)));
             const rows = g.students.map(st => {
@@ -5765,7 +6418,7 @@
             const out = document.getElementById('gb-sum'); if (!out) return;
             const p = out.querySelector('p'); if (!p) return;
             const g = curGroup(), s = curSession(g);
-            const col = (s && s.noT ? 'h' : GS.col);
+            const col = gEffCol(s);
             const mx = s ? maxOf(s, col) : 0;
             const n = gBulkPicks().length;
             if (!n) { p.textContent = 'مفيش حد متعلم عليه'; p.className = 'text-xs font-black text-slate-500'; return; }
@@ -5776,7 +6429,7 @@
         function gBulkDo() {
             const g = curGroup(), s = curSession(g);
             if (!g || !s) return;
-            const col = (s.noT ? 'h' : GS.col);
+            const col = gEffCol(s);
             const mx = maxOf(s, col);
             const picks = gBulkPicks();
             if (!picks.length) { showToast('علّم على طالب واحد على الأقل', 'error'); return; }
@@ -5792,11 +6445,11 @@
             if (!GS.active) return '';
             const st = g.students.find(x => String(x.id) === String(GS.active));
             if (!st) return '';
-            const col = GS.col;
+            const col = gEffCol(s);
             const v = getCell(g, s, st, col);
             return `<div id="g-panel" class="fixed bottom-0 left-0 right-0 mx-auto max-w-md bg-white border-t border-indigo-100 shadow-2xl rounded-t-3xl p-4 pb-5" style="z-index:60">
                 <div class="flex justify-between items-center mb-2">
-                    <div class="text-sm font-black text-slate-800">${esc(st.name)} <span class="text-[11px] font-bold text-indigo-600">${col === 't' ? 'تسميع' : 'واجب'} ${fmtDate(s.date)} (من ${maxOf(s, col)})</span></div>
+                    <div class="text-sm font-black text-slate-800">${esc(st.name)} <span class="text-[11px] font-bold text-indigo-600">${col === 't' ? 'تسميع' : col === 'm' ? 'امتحان' : 'واجب'} ${fmtDate(s.date)} (من ${maxOf(s, col)})</span></div>
                     <button onclick="gSelect(null)" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 text-xs"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 <div class="mb-2">
@@ -5861,8 +6514,8 @@
             const exams = g.sessions.filter(x => x.exam);
             const rows = g.students.map((st, i) => {
                 let abs = 0, oth = 0;
-                g.sessions.forEach(s => ['t', 'h'].forEach(c => { const v = getCell(g, s, st, c); if (v === MARKS.ABS) abs++; if (v === MARKS.OTHER) oth++; }));
-                const ex = exams.map(s => { const v = getCell(g, s, st, 't'); return typeof v === 'number' ? Math.round(v / maxOf(s, 't') * 100) + '%' : (v === '' ? '' : v); }).filter(x => x !== '').join(' ');
+                g.sessions.forEach(s => ['t', 'h', 'm'].forEach(c => { const v = getCell(g, s, st, c); if (v === MARKS.ABS) abs++; if (v === MARKS.OTHER) oth++; }));
+                const ex = exams.map(s => { const ec = examCell(g, s, st), v = ec.v; return typeof v === 'number' ? Math.round(v / ec.mx * 100) + '%' : (v === '' ? '' : v); }).filter(x => x !== '').join(' ');
                 return `<tr class="border-t border-slate-100">
                     <td class="py-2 pl-2 text-[11px] text-slate-400">${i + 1}</td>
                     <td class="py-2 text-xs font-bold text-slate-800 whitespace-nowrap">${esc(st.name)}</td>
@@ -5882,8 +6535,19 @@
         }
 
         function gPickGroup(id) { GS.gid = id; GS.sid = null; GS.active = null; renderContent(); }
-        function gPickSession(id) { GS.sid = id; GS.active = null; renderContent(); }
+        function gPickSession(id) {
+            GS.sid = id; GS.active = null;
+            const gg = curGroup(), ss = gg && (gg.sessions || []).find(x => String(x.id) === String(id));
+            if (ss && ss.exam) GS.col = 'm';
+            renderContent();
+        }
         function gView(v) { GS.view = v; GS.active = null; renderContent(); }
+        // العمود الفعّال: حصة من غير تسميع مفيهاش خانة تسميع، فبترجع للواجب
+        function gEffCol(s) {
+            let c = GS.col || 'h';
+            if (s && s.noT && c === 't') c = 'h';
+            return c;
+        }
         function gCol(c) {
             const s = curSession(curGroup());
             if (c === 't' && s && s.noT) { showToast('الحصة دي عليها «لا يوجد تسميع» — شيل العلامة من إعدادات الحصة الأول', 'error'); return; }
@@ -5900,6 +6564,8 @@
             const g = curGroup(), s = curSession(g);
             const st = g.students.find(x => String(x.id) === String(GS.active));
             if (!st) return false;
+            if (GS.col === 't' && s && s.exam) { showToast('الحصة دي امتحان — سجّل الدرجة في خانة «امتحان (م)»', 'error'); return false; }
+            if (GS.col === 't' && s && s.noT) { showToast('الحصة دي من غير تسميع — مفيش خانة تسميع فيها', 'error'); return false; }
             const r = parseMark(raw, maxOf(s, GS.col));
             if (!r.ok) { showToast(r.err, 'error'); return false; }
             setCell(g, s, st, GS.col, r.val);
@@ -5973,10 +6639,12 @@
             openModal(`${modalHead(s ? 'تعديل الحصة' : 'حصة جديدة')}
                 <form onsubmit="saveSession(event, ${s ? "'" + String(s.id).replace(/'/g, "\\'") + "'" : 'null'})" class="space-y-4">
                     <div><label class="${lblCls}">تاريخ الحصة</label><input type="date" id="ss-date" required value="${s ? esc(s.date) : todayISO()}" class="${inputCls}"></div>
-                    <div class="grid grid-cols-2 gap-3">
+                    <div class="grid grid-cols-3 gap-2">
                         <div><label class="${lblCls}">التسميع من</label><input type="number" step="0.5" min="1" id="ss-maxt" value="${s ? (s.maxT || groupMax(g, 't')) : groupMax(g, 't')}" class="${inputCls}"></div>
                         <div><label class="${lblCls}">الواجب من</label><input type="number" step="0.5" min="1" id="ss-maxh" value="${s ? (s.maxH || groupMax(g, 'h')) : groupMax(g, 'h')}" class="${inputCls}"></div>
+                        <div><label class="${lblCls}">الامتحان من</label><input type="number" step="0.5" min="1" id="ss-maxe" value="${s ? (s.maxE || groupMax(g, 'm')) : groupMax(g, 'm')}" class="${inputCls}"></div>
                     </div>
+                    <p class="text-[10px] font-bold text-slate-400 -mt-2">خانة الامتحان اختيارية لكل حصة، والافتراضي 30.</p>
                     <label class="flex items-center gap-2 text-xs font-bold text-slate-600"><input type="checkbox" id="ss-exam" ${s && s.exam ? 'checked' : ''}> الحصة دي امتحان (عمود التسميع منها خارج المتوسط)</label>
                     <label class="flex items-start gap-2 text-xs font-bold text-slate-600 bg-violet-50 border border-violet-100 rounded-xl p-2.5">
                         <input type="checkbox" id="ss-not" class="mt-0.5" ${s && s.noT ? 'checked' : ''} onchange="document.getElementById('ss-maxt').disabled=this.checked">
@@ -5991,7 +6659,8 @@
         function saveSession(e, sid) {
             e.preventDefault();
             const groups = gGroups(), g = groups.find(x => x.id === GS.gid);
-            const vals = { date: document.getElementById('ss-date').value, maxT: parseFloat(document.getElementById('ss-maxt').value) || 10, maxH: parseFloat(document.getElementById('ss-maxh').value) || 10, exam: document.getElementById('ss-exam').checked, noT: document.getElementById('ss-not').checked };
+            const maxeEl = document.getElementById('ss-maxe');
+            const vals = { date: document.getElementById('ss-date').value, maxT: parseFloat(document.getElementById('ss-maxt').value) || 10, maxH: parseFloat(document.getElementById('ss-maxh').value) || 10, maxE: parseFloat(maxeEl ? maxeEl.value : '') || 30, exam: document.getElementById('ss-exam').checked, noT: document.getElementById('ss-not').checked };
             if (sid) { const hit = g.sessions.find(x => String(x.id) === String(sid)); if (!hit) { showToast('مش لاقي الحصة دي، اقفل وافتح تاني', 'error'); return; } Object.assign(hit, vals); }
             else { const s = Object.assign({ id: uid() }, vals); g.sessions.push(s); GS.sid = s.id; }
             g.sessions.sort((a, b) => a.date.localeCompare(b.date));
@@ -6244,9 +6913,11 @@
                 const owner = (c0.sid != null ? studentById(c0.sid) : null) || entryOwner(st);
                 if (!owner || String(owner.id) !== String(s0.id)) return;
                 if (!st) st = { id: p[2], sid: owner.id, name: owner.name };
-                const t = cellOfBook(book, g, s, st, 't'), v = cellOfBook(book, g, s, st, 'v');
-                if (t === '' && v === '') return;
-                out.push({ g, s, st, t, v, maxT: maxOf(s, 't'), maxH: maxOf(s, 'v') });
+                const t = cellOfBook(book, g, s, st, 't'), v = cellOfBook(book, g, s, st, 'v'), mCell = cellOfBook(book, g, s, st, 'm');
+                if (t === '' && v === '' && mCell === '') return;
+                // الامتحان: خانة الامتحان الأول، ولو فاضية نرجع لدرجة التسميع في حصص الامتحان القديمة
+                const exV = mCell !== '' ? mCell : (s.exam ? t : '');
+                out.push({ g, s, st, t, v, m: mCell, exam: exV, maxE: mCell !== '' ? maxOf(s, 'm') : maxOf(s, 't'), maxT: maxOf(s, 't'), maxH: maxOf(s, 'v') });
             });
             out.sort((a, b) => String(b.s.date).localeCompare(String(a.s.date)));
             return out;
@@ -6274,13 +6945,17 @@
                 const m = marks[0];
                 const parts = [];
                 const noT = !!(m.s && m.s.noT);
-                if (!noT && m.t !== '' && m.t !== MARKS.ABS && m.t !== MARKS.OTHER) parts.push('في التسميع ' + (m.t === MARKS.X ? 'صفر' : m.t) + ' من ' + m.maxT);
+                const isExam = !!(m.s && m.s.exam);
+                if (!noT && !isExam && m.t !== '' && m.t !== MARKS.ABS && m.t !== MARKS.OTHER) parts.push('في التسميع ' + (m.t === MARKS.X ? 'صفر' : m.t) + ' من ' + m.maxT);
+                if (m.exam !== '' && m.exam != null) parts.push('في الامتحان ' + (m.exam === MARKS.X ? 'صفر' : m.exam) + ' من ' + m.maxE);
                 if (m.v !== '' && m.v !== MARKS.ABS && m.v !== MARKS.OTHER) parts.push('في الواجب ' + (m.v === MARKS.X ? 'صفر' : m.v) + ' من ' + m.maxH);
                 const avgBits = [];
                 const avgT = avgFor(m.g, m.st, 't');
                 const avgV = avgFor(m.g, m.st, 'v');
+                const avgE = avgFor(m.g, m.st, 'm');
                 if (avgT != null) avgBits.push('التسميع ' + f1(avgT) + ' من ' + colScale(m.g, 't'));
                 if (avgV != null) avgBits.push('الواجب ' + f1(avgV) + ' من ' + colScale(m.g, 'v'));
+                if (avgE != null) avgBits.push('الامتحان ' + f1(avgE) + ' من ' + colScale(m.g, 'm'));
                 return 'السلام عليكم،\nمع حضرتك إدارة سنتر المستقبل بخصوص ' + name + '.\nفي حصة ' + fmtDate(m.s.date) + ' ' + (parts.length ? parts.join(' و') : 'مفيش درجات مسجلة') + '.' + (avgBits.length ? '\nومتوسطه معانا: ' + avgBits.join('، ') + '.' : '') + '\nشكراً لمتابعتك.' + tail;
             }
             const amt = Number(amount) || 0;
@@ -6560,12 +7235,18 @@
             const acc = {};
             marksAllFor(s0).filter(m => String(m.s.date || '').slice(0, 7) === ym).forEach(m => {
                 const key = String(m.g.id);
-                const a = acc[key] || (acc[key] = { g: m.g, sumT: 0, nT: 0, sumV: 0, nV: 0, sess: 0, scT: {}, scV: {} });
-                const t = m.t, v = m.v, mxT = m.maxT, mxV = m.maxH;
+                const a = acc[key] || (acc[key] = { g: m.g, sumT: 0, nT: 0, sumV: 0, nV: 0, sumE: 0, nE: 0, sess: 0, scT: {}, scV: {}, scE: {} });
+                const t = m.t, v = m.v, mxT = m.maxT, mxV = m.maxH, exV = m.exam, mxE = m.maxE;
                 let used = false;
                 const noT = !!(m.s && m.s.noT);
+                const isExam = !!(m.s && m.s.exam);
                 if (noT) { /* حصة من غير تسميع: مفيش درجة تسميع أصلاً */ }
+                else if (isExam) { /* حصة امتحان: درجة التسميع فيها امتحان، مش تسميع */ }
                 else if (t === MARKS.X) { a.nT++; used = true; a.scT[mxT] = (a.scT[mxT] || 0) + 1; } else if (typeof t === 'number') { a.sumT += t / mxT * 100; a.nT++; used = true; a.scT[mxT] = (a.scT[mxT] || 0) + 1; }
+                if (exV !== '' && exV != null) {
+                    if (exV === MARKS.X) { a.nE++; used = true; a.scE[mxE] = (a.scE[mxE] || 0) + 1; }
+                    else if (typeof exV === 'number') { a.sumE += exV / mxE * 100; a.nE++; used = true; a.scE[mxE] = (a.scE[mxE] || 0) + 1; }
+                }
                 if (v === MARKS.X) { a.nV++; used = true; a.scV[mxV] = (a.scV[mxV] || 0) + 1; } else if (typeof v === 'number') { a.sumV += v / mxV * 100; a.nV++; used = true; a.scV[mxV] = (a.scV[mxV] || 0) + 1; }
                 if (used) a.sess++;
             });
@@ -6573,8 +7254,8 @@
             const grades = [];
             Object.keys(acc).forEach(k => {
                 const a = acc[k];
-                const scaleT = pickScale(a.scT, groupMax(a.g, 't')), scaleV = pickScale(a.scV, groupMax(a.g, 'h'));
-                if (a.nT || a.nV) grades.push({ group: a.g.name, subject: a.g.subject || '', avgT: a.nT ? (a.sumT / a.nT) / 100 * scaleT : null, scaleT: scaleT, avgV: a.nV ? (a.sumV / a.nV) / 100 * scaleV : null, scaleV: scaleV, sessions: a.sess });
+                const scaleT = pickScale(a.scT, groupMax(a.g, 't')), scaleV = pickScale(a.scV, groupMax(a.g, 'h')), scaleE = pickScale(a.scE, groupMax(a.g, 'm'));
+                if (a.nT || a.nV || a.nE) grades.push({ group: a.g.name, subject: a.g.subject || '', avgT: a.nT ? (a.sumT / a.nT) / 100 * scaleT : null, scaleT: scaleT, avgV: a.nV ? (a.sumV / a.nV) / 100 * scaleV : null, scaleV: scaleV, avgE: a.nE ? (a.sumE / a.nE) / 100 * scaleE : null, scaleE: scaleE, sessions: a.sess });
             });
             const pays = paymentsFor(s0, ym);
             const paid = pays.reduce((a, f) => a + Number(f.amount || 0), 0);
@@ -6602,6 +7283,7 @@
                     const bits = [];
                     if (g.avgT != null) bits.push('التسميع ' + f1(g.avgT) + ' من ' + g.scaleT);
                     if (g.avgV != null) bits.push('الواجب ' + f1(g.avgV) + ' من ' + g.scaleV);
+                    if (g.avgE != null) bits.push('الامتحان ' + f1(g.avgE) + ' من ' + g.scaleE);
                     lines.push('- ' + (g.subject || g.group) + ': ' + bits.join('، ') + ' (من ' + g.sessions + ' حصة)');
                 });
             } else {
@@ -7010,7 +7692,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261213v2-65"></script>
-    <script src="qbank.js?v=20261213v2-65"></script>
+    <script src="v2boot.js?v=20261222v2-81"></script>
+    <script src="qbank.js?v=20261222v2-81"></script>
 </body>
 </html>
