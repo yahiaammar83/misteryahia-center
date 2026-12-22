@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-95 -->
+    <!-- build-stamp: 20261222v2-97 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-95"></script>
+    <script src="v2core.js?v=20261222v2-97"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -6363,7 +6363,21 @@
             const gsec = spSections(groups);
             const chipRow = (arr) => `<div class="flex flex-wrap gap-2">${arr.map(chipHTML).join('')}</div>`;
             const chipHead = (t, sub) => `<div class="flex items-baseline justify-between px-0.5"><p class="text-[11px] font-black text-slate-700">${esc(t)}</p>${sub ? `<p class="text-[10px] font-bold text-slate-400">${esc(sub)}</p>` : ''}</div>`;
-            const chips = `${gsec.cur.length ? `<div class="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-2 space-y-1.5">${chipHead(gsec.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', (gsec.nextDay ? spDayNameIn(gsec.nextDay) + ' · ' : '') + Array.from(new Set(gsec.cur.map(x => x.start || x.time).filter(Boolean))).map(fmtTime).join(' · '))}${chipRow(gsec.cur)}</div>` : ''}${gsec.same.length ? `<div class="space-y-1">${chipHead('نفس الميعاد', gsec.same.length + ' مجموعة كمان')}${chipRow(gsec.same)}</div>` : ''}${gsec.today.length ? `<div class="space-y-1">${chipHead('مجموعات النهاردة', gsec.today.length + ' مجموعة')}${chipRow(gsec.today)}</div>` : ''}${gsec.others.length ? `<div class="space-y-1">${chipHead('باقي المجموعات', 'بترتيب الأيام')}${chipRow(gsec.others)}</div>` : ''}`;
+            // الشريط اللي فوق: المجموعة اللي عليها الدور + المجموعة اللي بيدخل درجاتها دلوقتي
+            const selId = String(g.id);
+            const topList = (gsec.cur.every(x => String(x.id) !== selId) ? [g] : []).concat(gsec.cur);
+            const topSub = (gsec.nextDay ? spDayNameIn(gsec.nextDay) + ' · ' : '') + Array.from(new Set(topList.map(x => x.start || x.time).filter(Boolean))).map(fmtTime).join(' · ');
+            const topBox = `<div class="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-2 space-y-1.5">${chipHead(gsec.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', topSub)}${chipRow(topList)}</div>`;
+            // القوايم التانية بتيجي تحت إدخال الدرجات، عشان الإدخال يبقى على طول تحت المجموعة الحالية
+            const lower = `${gsec.same.length ? `<div class="space-y-1">${chipHead('نفس الميعاد', gsec.same.length + ' مجموعة كمان')}${chipRow(gsec.same)}</div>` : ''}${gsec.today.length ? `<div class="space-y-1">${chipHead('مجموعات النهاردة', gsec.today.length + ' مجموعة')}${chipRow(gsec.today)}</div>` : ''}${gsec.others.length ? `<div class="space-y-1">${chipHead('باقي المجموعات', 'بترتيب الأيام')}${chipRow(gsec.others)}</div>` : ''}`;
+            // مبدّل سريع للمجموعة: موجود دايماً فوق، عشان تغيير المجموعة ما يحتاجش تنزل لتحت
+            const gopt = (x) => `<option value="${esc(String(x.id))}"${String(x.id) === selId ? ' selected' : ''}>${esc(x.name)}</option>`;
+            const goptGrp = (t, arr) => arr.length ? `<optgroup label="${esc(t)}">${arr.map(gopt).join('')}</optgroup>` : '';
+            const picker = `<div class="flex items-center gap-2">
+                <label class="text-[11px] font-bold text-slate-500 shrink-0">المجموعة</label>
+                <select onchange="gPickGroup(this.value)" class="${inputCls} flex-1" style="padding-top:.5rem;padding-bottom:.5rem">${goptGrp(gsec.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', topList)}${goptGrp('نفس الميعاد', gsec.same)}${goptGrp('مجموعات النهاردة', gsec.today)}${goptGrp('باقي المجموعات', gsec.others)}</select>
+            </div>`;
+            const pickHint = (gsec.same.length || gsec.today.length || gsec.others.length) ? '<p class="text-[10px] text-slate-400 text-center leading-4">عايز تغيّر المجموعة؟ اختار من الشريط اللي فوق، أو من المجموعات اللي تحت.</p>' : '';
             const sessChips = (g.sessions || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).map(x => `<button onclick="gPickSession('${x.id}')" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border ${s && x.id === s.id ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-500 border-slate-200'}">${fmtDate(x.date)}${x.exam ? ' ★' : ''}${x.noT ? ' ◦' : ''}</button>`).join('');
             const tabs = `
                 <div class="flex bg-slate-100 rounded-2xl p-1 text-xs font-bold">
@@ -6374,8 +6388,11 @@
             if (GS.view === 'summary') body = gSummaryHTML(g);
             else body = gEntryHTML(g, s);
             return `<div class="space-y-3">${head}${importBtn}
-                <div class="space-y-1.5">${chips}</div>
-                ${tabs}${body}</div>`;
+                ${topBox}
+                ${picker}
+                ${tabs}${body}
+                ${pickHint}
+                <div class="space-y-2">${lower}</div></div>`;
         }
 
         function gEntryHTML(g, s) {
@@ -7752,7 +7769,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-95"></script>
-    <script src="qbank.js?v=20261222v2-95"></script>
+    <script src="v2boot.js?v=20261222v2-97"></script>
+    <script src="qbank.js?v=20261222v2-97"></script>
 </body>
 </html>
