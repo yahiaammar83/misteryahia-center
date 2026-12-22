@@ -1,0 +1,56 @@
+name: Sync live build
+
+# GitHub Pages لازم يبقى نفس البناء اللي على التطبيق الرسمي.
+# الوركفلو ده بيسحب البناء من https://misteryahia-center-v2.surge.sh
+# ولو فيه أي فرق بيكومته، فGitHub Pages بيتحدث لوحده.
+# بيشتغل كل 15 دقيقة، وينفع تشغله بإيدك من تاب Actions.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-live
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Pull the live build
+        run: |
+          set -euo pipefail
+          BASE="https://misteryahia-center-v2.surge.sh"
+          FILES="index.html v2core.js v2boot.js qbank.js supabase.js sw.js tw.css cairo.css fa.css manifest.json sql.html sql-qbank.html"
+          mkdir -p /tmp/live
+          for f in $FILES; do
+            curl -fsS --retry 3 --retry-delay 2 -o "/tmp/live/$f" "$BASE/$f?run=$GITHUB_RUN_ID"
+          done
+          grep -q 'build-stamp: ' /tmp/live/index.html || { echo "live index.html has no build stamp"; exit 1; }
+          for f in $FILES; do
+            if [ ! -f "$f" ] || ! cmp -s "/tmp/live/$f" "$f"; then
+              echo "changed: $f"
+              cp "/tmp/live/$f" "$f"
+            fi
+          done
+
+      - name: Commit if anything changed
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "already in sync with the live app"
+            exit 0
+          fi
+          STAMP=$(grep -o 'build-stamp: [0-9A-Za-z.-]*' index.html | head -1 | awk '{print $2}')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Sync live build $STAMP from the app"
+          git push
