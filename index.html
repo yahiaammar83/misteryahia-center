@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-81 -->
+    <!-- build-stamp: 20261222v2-82 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-81"></script>
+    <script src="v2core.js?v=20261222v2-82"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -2717,7 +2717,7 @@
                             <div class="flex justify-between items-start gap-2">
                                 <div class="min-w-0">
                                     <h4 class="font-black text-sm" style="color:${groupInk(a)}">${esc(g.name)}</h4>
-                                    <p class="text-[11px] text-slate-600 mt-1"><i class="fa-regular fa-clock text-[10px] ml-1"></i>${esc(groupSchedule(g))}</p>
+                                    <p class="text-[11px] text-slate-600 mt-1"><i class="fa-regular fa-clock text-[10px] ml-1"></i>${esc(spWhenText(g))}</p>
                                     <p class="text-[11px] text-slate-500 mt-0.5">${grpStu((g.students || []).length)}${showSubj ? ' · ' + esc(attSubjName(g)) : ''}${done ? ' · سجلت ' + done + ' النهاردة' : ''}</p>
                                 </div>
                                 ${isToday ? `<span class="shrink-0 text-[9px] font-black rounded-md px-1.5 py-0.5" style="background:${mixWhite(a, 0.72)};color:${groupInk(a)};border:1px solid ${hexA(a, 0.4)}">النهاردة</span>` : ''}
@@ -3113,6 +3113,16 @@
             const d = new Date();
             return d.getHours() * 60 + d.getMinutes();
         }
+        // المجموعات القديمة بتخزّن الوقت في g.time، والجديدة في g.start/g.end — بنقرا الاتنين
+        function spStartMin(g) { return spMinutes((g && (g.start || g.time)) || ''); }
+        function spEndMin(g) { return spMinutes((g && g.end) || ''); }
+        function spWhenText(g) {
+            const days = ((g && g.days) || []).join(' و ') || 'بدون أيام';
+            const st = spStartMin(g);
+            if (st == null) return days + ' · بدون وقت';
+            const en = spEndMin(g);
+            return days + ' · ' + fmtTime((g.start || g.time)) + (en != null ? ' - ' + fmtTime(g.end) : '');
+        }
         function spDayIdx(d) { return GROUP_DAYS.indexOf(String(d)); }
         // كام يوم من النهاردة لحد اليوم الجاي للمجموعة (0 = النهاردة، 99 = مفيش أيام)
         function spNextIn(g) {
@@ -3121,20 +3131,24 @@
             if (!idxs.length) return 99;
             return Math.min.apply(null, idxs.map(i => ((i - todayIdx) + 7) % 7));
         }
-        function spTodayList() { return todayGroups().filter(g => (g.students || []).length); }
+        function spTodayList() {
+            const day = todayDayName();
+            return gGroups().filter(g => (g.students || []).length && ((g.days) || []).indexOf(day) !== -1)
+                .sort((a, b) => { const x = spStartMin(a), y = spStartMin(b); return (x == null ? 9999 : x) - (y == null ? 9999 : y); });
+        }
         // المجموعة اللي عليها الدور دلوقتي = آخر مجموعة بدأت النهاردة.
         // لو مفيش حاجة بدأت لسه، بنعرض أول مجموعة جاية. ومجموعتين بنفس الوقت بيظهروا مع بعض.
         function spCurrent() {
             const now = spNowMinutes();
-            const timed = spTodayList().filter(g => spMinutes(g.start) != null);
-            const started = timed.filter(g => spMinutes(g.start) <= now);
+            const timed = spTodayList().filter(g => spStartMin(g) != null);
+            const started = timed.filter(g => spStartMin(g) <= now);
             if (started.length) {
-                const last = Math.max.apply(null, started.map(g => spMinutes(g.start)));
-                return { list: started.filter(g => spMinutes(g.start) === last), upcoming: false };
+                const last = Math.max.apply(null, started.map(spStartMin));
+                return { list: started.filter(g => spStartMin(g) === last), upcoming: false };
             }
             if (timed.length) {
-                const first = Math.min.apply(null, timed.map(g => spMinutes(g.start)));
-                return { list: timed.filter(g => spMinutes(g.start) === first), upcoming: true };
+                const first = Math.min.apply(null, timed.map(spStartMin));
+                return { list: timed.filter(g => spStartMin(g) === first), upcoming: true };
             }
             return { list: [], upcoming: false };
         }
@@ -3182,7 +3196,7 @@
             return `<button onclick="spGroup('${esc(String(g.id))}')" class="w-full text-right bg-white border ${o.bd || 'border-slate-100'} rounded-2xl p-3 shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                 <div class="min-w-0 flex-1">
                     <p class="text-sm font-black text-slate-800 truncate">${esc(g.name)}${o.badge ? ' ' + o.badge : ''}</p>
-                    <p class="text-[10px] text-slate-400 font-bold mt-0.5">${esc(groupSchedule(g))}</p>
+                    <p class="text-[10px] text-slate-400 font-bold mt-0.5">${esc(spWhenText(g))}</p>
                     <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
                         ${chip(st.full.length, 'كامل', 'text-emerald-600')}
                         ${chip(st.part.length, 'باقي', 'text-amber-600')}
@@ -3206,7 +3220,7 @@
             const others = spGroups().filter(g => spTodayList().every(t => String(t.id) !== String(g.id))).sort((a, b) => {
                 const d = spNextIn(a) - spNextIn(b);
                 if (d) return d;
-                return String(a.start || '99:99').localeCompare(String(b.start || '99:99'));
+                return (spStartMin(a) == null ? 9999 : spStartMin(a)) - (spStartMin(b) == null ? 9999 : spStartMin(b));
             });
             const curCards = curSel.list.map(g => spCard(g, ym, { bd: 'border-indigo-200' })).join('');
             return `
@@ -3217,7 +3231,7 @@
                     </div>
                     ${spYmBar(ym)}
                     ${curSel.list.length ? `<div class="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-2.5 space-y-2">
-                        ${spSecHead(curSel.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', curSel.list.map(g => fmtTime(g.start)).join(' · '))}
+                        ${spSecHead(curSel.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', curSel.list.map(g => fmtTime(g.start || g.time)).join(' · '))}
                         ${curCards}
                     </div>` : ''}
                     ${todayRest.length ? `<div class="space-y-2">${spSecHead('مجموعات النهاردة', todayRest.length + ' مجموعة')}${todayRest.map(g => spCard(g, ym)).join('')}</div>` : ''}
@@ -3264,7 +3278,7 @@
                     <div class="flex items-center justify-between gap-2">
                         <div class="min-w-0">
                             <h2 class="text-lg font-black text-slate-800 truncate">${esc(g.name)}</h2>
-                            <p class="text-[11px] text-slate-400 font-bold">${esc(groupSchedule(g))}</p>
+                            <p class="text-[11px] text-slate-400 font-bold">${esc(spWhenText(g))}</p>
                         </div>
                         <button onclick="spHome()" class="shrink-0 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-bold">كل المجموعات</button>
                     </div>
@@ -5360,7 +5374,7 @@
                                 <div class="min-w-0">
                                     <h4 class="font-bold text-slate-800 text-sm">${esc(g.name)}</h4>
                                     <p class="text-xs text-violet-600 font-semibold mt-0.5">${esc(g.grade || 'بدون صف')}</p>
-                                    <p class="text-[11px] text-slate-500 mt-1"><i class="fa-regular fa-clock text-[10px] ml-1"></i>${esc(groupSchedule(g))}</p>
+                                    <p class="text-[11px] text-slate-500 mt-1"><i class="fa-regular fa-clock text-[10px] ml-1"></i>${esc(spWhenText(g))}</p>
                                     <p class="text-[11px] text-slate-400 mt-1">${grpStu(g.students.length)} · ${grpSess(m)} الشهر ده${g.subject ? ' · ' + esc(g.subject) : ''}${g.teacherId && teacherNameById(g.teacherId) ? ' · ' + esc(teacherNameById(g.teacherId)) : ''}</p>
                                     ${(window.V2 ? V2.canFinance() : true) ? payBadge(g) : ''}
                                 </div>
@@ -5598,7 +5612,7 @@
                             <div class="min-w-0">
                                 <h2 class="text-lg font-black text-slate-800">${esc(g.name)}</h2>
                                 <p class="text-xs text-violet-600 font-semibold mt-0.5">${esc(g.grade || 'بدون صف')}${g.subject ? ' · ' + esc(g.subject) : ''}${g.teacherId && teacherNameById(g.teacherId) ? ' · ' + esc(teacherNameById(g.teacherId)) : ''}</p>
-                                <p class="text-[11px] text-slate-500 mt-1"><i class="fa-regular fa-clock text-[10px] ml-1"></i>${esc(groupSchedule(g))}</p>
+                                <p class="text-[11px] text-slate-500 mt-1"><i class="fa-regular fa-clock text-[10px] ml-1"></i>${esc(spWhenText(g))}</p>
                                 ${payBadge(g)}
                             </div>
                             <button onclick="openNewGroupModal('${g.id}')" class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xs shrink-0" title="تعديل المجموعة"><i class="fa-solid fa-pen"></i></button>
@@ -5933,7 +5947,7 @@
             const have = new Set(g.students.map(s => nameKey(s.name)));
             const addable = DB.get('students').filter(s => !have.has(nameKey(s.name)));
             openModal(`${modalHead('طلاب ' + esc(g.name))}
-                <p class="text-[11px] text-slate-400 mb-1">${esc(g.grade || 'بدون صف')} · ${esc(groupSchedule(g))}</p>
+                <p class="text-[11px] text-slate-400 mb-1">${esc(g.grade || 'بدون صف')} · ${esc(spWhenText(g))}</p>
                 <p class="text-[11px] text-slate-400 mb-3">${g.students.length} طالب · ${g.sessions.length} حصة${g.subject ? ' · ' + esc(g.subject) : ''}${g.teacherId && teacherNameById(g.teacherId) ? ' · ' + esc(teacherNameById(g.teacherId)) : ''}</p>
                 <div class="space-y-2 mb-4 max-h-64 overflow-y-auto">
                     ${g.students.map((st, i) => `<div class="flex items-center justify-between bg-slate-50 rounded-xl px-3 py-2">
@@ -7692,7 +7706,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-81"></script>
-    <script src="qbank.js?v=20261222v2-81"></script>
+    <script src="v2boot.js?v=20261222v2-82"></script>
+    <script src="qbank.js?v=20261222v2-82"></script>
 </body>
 </html>
