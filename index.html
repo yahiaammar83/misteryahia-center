@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-90 -->
+    <!-- build-stamp: 20261222v2-95 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-90"></script>
+    <script src="v2core.js?v=20261222v2-95"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -3138,19 +3138,53 @@
         }
         // المجموعة اللي عليها الدور دلوقتي = آخر مجموعة بدأت النهاردة.
         // لو مفيش حاجة بدأت لسه، بنعرض أول مجموعة جاية. ومجموعتين بنفس الوقت بيظهروا مع بعض.
-        function spCurrent() {
+        function spDueNow(list) {
+            const all = (list || []).slice();
             const now = spNowMinutes();
-            const timed = spTodayList().filter(g => spStartMin(g) != null);
+            const byTime = (a, b) => (spStartMin(a) == null ? 9999 : spStartMin(a)) - (spStartMin(b) == null ? 9999 : spStartMin(b));
+            const timed = all.filter(g => spStartMin(g) != null && ((g.days || []).indexOf(todayDayName()) !== -1)).sort(byTime);
             const started = timed.filter(g => spStartMin(g) <= now);
             if (started.length) {
                 const last = Math.max.apply(null, started.map(spStartMin));
-                return { list: started.filter(g => spStartMin(g) === last), upcoming: false };
+                return { list: started.filter(g => spStartMin(g) === last), upcoming: false, nextDay: 0 };
             }
             if (timed.length) {
                 const first = Math.min.apply(null, timed.map(spStartMin));
-                return { list: timed.filter(g => spStartMin(g) === first), upcoming: true };
+                return { list: timed.filter(g => spStartMin(g) === first), upcoming: true, nextDay: 0 };
             }
-            return { list: [], upcoming: false };
+            // مفيش حصص النهاردة خالص: بنعرض أقرب مجموعة جاية في الأسبوع
+            const days = all.filter(g => ((g.days || []).length && spNextIn(g) < 99));
+            if (days.length) {
+                const near = Math.min.apply(null, days.map(spNextIn));
+                return { list: days.filter(g => spNextIn(g) === near).sort(byTime), upcoming: true, nextDay: near };
+            }
+            return { list: [], upcoming: false, nextDay: null };
+        }
+        function spCurrent() { return spDueNow(spGroups()); }
+        // اسم اليوم بعد كام يوم (0 = النهاردة)
+        function spDayNameIn(i) {
+            if (i == null) return '';
+            return GROUP_DAYS[(spDayIdx(todayDayName()) + Number(i)) % 7] || '';
+        }
+        // تقسيم أي قايمة مجموعات: اللي عليها الدور، وباقي النهاردة، وباقي الأيام
+        function spSections(list) {
+            const all = (list || []).slice();
+            const byTime = (a, b) => (spStartMin(a) == null ? 9999 : spStartMin(a)) - (spStartMin(b) == null ? 9999 : spStartMin(b));
+            const due = spDueNow(all);
+            // لو كتير بنفس الميعاد: بنعرض 4 فوق والباقي في قسم «نفس الميعاد»
+            const CAP = 4;
+            let curList = due.list.slice();
+            let same = [];
+            if (curList.length > CAP) { same = curList.slice(CAP); curList = curList.slice(0, CAP); }
+            const curIds = curList.map(g => String(g.id));
+            const todayRest = all.filter(g => curIds.indexOf(String(g.id)) < 0 && ((g.days || []).indexOf(todayDayName()) !== -1)).sort(byTime);
+            const used = curIds.concat(same.map(g => String(g.id))).concat(todayRest.map(g => String(g.id)));
+            const others = all.filter(g => used.indexOf(String(g.id)) < 0).sort((a, b) => {
+                const d = spNextIn(a) - spNextIn(b);
+                if (d) return d;
+                return byTime(a, b);
+            });
+            return { cur: curList, upcoming: due.upcoming, nextDay: due.nextDay, same: same, today: todayRest, others: others };
         }
         // تصنيف الطالب جوه المجموعة
         function spBucketOf(I) {
@@ -3192,18 +3226,20 @@
         function spCard(g, ym, opts) {
             const st = spStats(g, ym);
             const o = opts || {};
-            const chip = (n, t, cls) => n ? `<span class="text-[10px] font-black ${cls}">${t} ${n}</span>` : '';
+            const chip = (n, t, cls) => n ? `<span class="text-[10px] font-black whitespace-nowrap ${cls}">${t} ${n}</span>` : '';
             return `<button onclick="spGroup('${esc(String(g.id))}')" class="w-full text-right bg-white border ${o.bd || 'border-slate-100'} rounded-2xl p-3 shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                 <div class="min-w-0 flex-1">
                     <p class="text-sm font-black text-slate-800 truncate">${esc(g.name)}${o.badge ? ' ' + o.badge : ''}</p>
                     <p class="text-[10px] text-slate-400 font-bold mt-0.5">${esc(spWhenText(g))}</p>
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5">
                         ${chip(st.full.length, 'كامل', 'text-emerald-600')}
                         ${chip(st.part.length, 'باقي', 'text-amber-600')}
                         ${chip(st.none.length, 'مدفعش', 'text-rose-500')}
                         ${chip(st.free.length + st.nothing.length, 'معفي', 'text-slate-400')}
-                        <span class="text-[10px] font-black text-indigo-600">${money(st.got)} ج</span>
-                        ${st.left > 0 ? `<span class="text-[10px] font-bold text-slate-400">· لسه ${money(st.left)} ج</span>` : ''}
+                    </div>
+                    <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1 text-[10px] font-black leading-4">
+                        <span class="text-indigo-600 whitespace-nowrap">محصّل ${money(st.got)} ج</span>
+                        ${st.left > 0 ? `<span class="text-slate-400 whitespace-nowrap">· لسه ${money(st.left)} ج</span>` : ''}
                     </div>
                 </div>
                 <span class="shrink-0 text-slate-300 text-xl font-black">‹</span>
@@ -3214,14 +3250,12 @@
         }
         function spHomeHTML() {
             const ym = SP.ym || spYmNow();
-            const curSel = spCurrent();
-            const curIds = curSel.list.map(g => String(g.id));
-            const todayRest = spTodayList().filter(g => curIds.indexOf(String(g.id)) < 0);
-            const others = spGroups().filter(g => spTodayList().every(t => String(t.id) !== String(g.id))).sort((a, b) => {
-                const d = spNextIn(a) - spNextIn(b);
-                if (d) return d;
-                return (spStartMin(a) == null ? 9999 : spStartMin(a)) - (spStartMin(b) == null ? 9999 : spStartMin(b));
-            });
+            const secs = spSections(spGroups());
+            const curSel = { list: secs.cur, upcoming: secs.upcoming };
+            const curLabel = curSel.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية';
+            const curSub = ((secs.nextDay ? spDayNameIn(secs.nextDay) + ' · ' : '') + Array.from(new Set(curSel.list.map(g => g.start || g.time).filter(Boolean))).map(fmtTime).join(' · '));
+            const todayRest = secs.today;
+            const others = secs.others;
             const curCards = curSel.list.map(g => spCard(g, ym, { bd: 'border-indigo-200' })).join('');
             return `
                 <div class="space-y-3 pb-24">
@@ -3231,9 +3265,10 @@
                     </div>
                     ${spYmBar(ym)}
                     ${curSel.list.length ? `<div class="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-2.5 space-y-2">
-                        ${spSecHead(curSel.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', curSel.list.map(g => fmtTime(g.start || g.time)).join(' · '))}
+                        ${spSecHead(curLabel, curSub)}
                         ${curCards}
                     </div>` : ''}
+                    ${secs.same.length ? `<div class="space-y-2">${spSecHead('نفس الميعاد', secs.same.length + ' مجموعة كمان')}${secs.same.map(g => spCard(g, ym)).join('')}</div>` : ''}
                     ${todayRest.length ? `<div class="space-y-2">${spSecHead('مجموعات النهاردة', todayRest.length + ' مجموعة')}${todayRest.map(g => spCard(g, ym)).join('')}</div>` : ''}
                     ${others.length ? `<div class="space-y-2">${spSecHead('باقي المجموعات', 'بترتيب الأيام')}${others.map(g => spCard(g, ym)).join('')}</div>` : ''}
                     ${(!curSel.list.length && !todayRest.length && !others.length) ? '<p class="text-center text-slate-400 text-xs py-8">ضيف مجموعة فيها طلاب الأول</p>' : ''}
@@ -6079,7 +6114,13 @@
 
         function gGroups() { return sortRosters(lsGet('gradegroups', [])); }
         function gBook() { return lsGet('gradebook', {}); }
-        function curGroup() { const gs = gradesGroups(); return gs.find(g => String(g.id) === String(GS.gid)) || gs[0] || null; }
+        function curGroup() {
+            const gs = gradesGroups();
+            const pick = gs.find(g => String(g.id) === String(GS.gid));
+            if (pick) return pick;
+            // أول ما تفتح الدرجات: المجموعة اللي عليها الدور دلوقتي
+            return spSections(gs).cur[0] || gs[0] || null;
+        }
 
         // ---------- مجموعات المادة في شاشة الدرجات ----------
         // كل حساب بيشوف مجموعات مادته بس، ومديرة السنتر بس هي اللي بتشوف كل المواد.
@@ -6317,7 +6358,12 @@
                         <p class="text-xs text-slate-500 mt-1">أنشئ مجموعة (مثل: الصف الثالث أ) وأضف أسماء الطلاب، ثم سجّل الحصص والدرجات.</p>
                     </div></div>`;
             }
-            const chips = groups.map(x => { const a = groupColor(x); const on = String(x.id) === String(g.id); return `<button id="g-grp-${x.id}" onclick="gPickGroup('${x.id}')" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5" style="${on ? 'background:' + a + ';color:#fff;border-color:' + a : 'background:#fff;color:#475569;border-color:#e2e8f0'}">${on ? '' : `<span class="w-1.5 h-1.5 rounded-full" style="background:${a}"></span>`}${esc(x.name)}</button>`; }).join('');
+            const chipHTML = (x) => { const a = groupColor(x); const on = String(x.id) === String(g.id); return `<button id="g-grp-${x.id}" onclick="gPickGroup('${x.id}')" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5" style="${on ? 'background:' + a + ';color:#fff;border-color:' + a : 'background:#fff;color:#475569;border-color:#e2e8f0'}">${on ? '' : `<span class="w-1.5 h-1.5 rounded-full" style="background:${a}"></span>`}${esc(x.name)}</button>`; };
+            // نفس ترتيب شاشة دفع الحصص: اللي عليها الدور، وبعدها النهاردة، وبعدها باقي الأيام
+            const gsec = spSections(groups);
+            const chipRow = (arr) => `<div class="flex flex-wrap gap-2">${arr.map(chipHTML).join('')}</div>`;
+            const chipHead = (t, sub) => `<div class="flex items-baseline justify-between px-0.5"><p class="text-[11px] font-black text-slate-700">${esc(t)}</p>${sub ? `<p class="text-[10px] font-bold text-slate-400">${esc(sub)}</p>` : ''}</div>`;
+            const chips = `${gsec.cur.length ? `<div class="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-2 space-y-1.5">${chipHead(gsec.upcoming ? 'المجموعة الجاية' : 'المجموعة الحالية', (gsec.nextDay ? spDayNameIn(gsec.nextDay) + ' · ' : '') + Array.from(new Set(gsec.cur.map(x => x.start || x.time).filter(Boolean))).map(fmtTime).join(' · '))}${chipRow(gsec.cur)}</div>` : ''}${gsec.same.length ? `<div class="space-y-1">${chipHead('نفس الميعاد', gsec.same.length + ' مجموعة كمان')}${chipRow(gsec.same)}</div>` : ''}${gsec.today.length ? `<div class="space-y-1">${chipHead('مجموعات النهاردة', gsec.today.length + ' مجموعة')}${chipRow(gsec.today)}</div>` : ''}${gsec.others.length ? `<div class="space-y-1">${chipHead('باقي المجموعات', 'بترتيب الأيام')}${chipRow(gsec.others)}</div>` : ''}`;
             const sessChips = (g.sessions || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).map(x => `<button onclick="gPickSession('${x.id}')" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border ${s && x.id === s.id ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-500 border-slate-200'}">${fmtDate(x.date)}${x.exam ? ' ★' : ''}${x.noT ? ' ◦' : ''}</button>`).join('');
             const tabs = `
                 <div class="flex bg-slate-100 rounded-2xl p-1 text-xs font-bold">
@@ -6328,7 +6374,7 @@
             if (GS.view === 'summary') body = gSummaryHTML(g);
             else body = gEntryHTML(g, s);
             return `<div class="space-y-3">${head}${importBtn}
-                <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">${chips}</div>
+                <div class="space-y-1.5">${chips}</div>
                 ${tabs}${body}</div>`;
         }
 
@@ -7706,7 +7752,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-90"></script>
-    <script src="qbank.js?v=20261222v2-90"></script>
+    <script src="v2boot.js?v=20261222v2-95"></script>
+    <script src="qbank.js?v=20261222v2-95"></script>
 </body>
 </html>
