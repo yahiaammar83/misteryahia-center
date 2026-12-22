@@ -2,7 +2,7 @@
    service worker — بيخلي التطبيق يفتح ويشتغل من غير نت
    النسخة بتتغير مع كل بناء، فالكاش القديم بيتشال لوحده.
    ============================================================ */
-const STAMP = '20261213v2-65';
+const STAMP = '20261222v2-81';
 const CACHE = 'center-shell-' + STAMP;
 const NET_TIMEOUT = 12000;
 
@@ -13,9 +13,10 @@ const SHELL = [
     'tw.css',
     'cairo.css',
     'fa.css',
-    'v2core.js',
-    'v2boot.js',
-    'qbank.js',
+    // نفس الروابط اللي الصفحة بتطلبها بالبصمة بالظبط — عشان الكاش يطابق بدون ignoreSearch
+    'v2core.js?v=' + STAMP,
+    'v2boot.js?v=' + STAMP,
+    'qbank.js?v=' + STAMP,
     'supabase.js',
     'icon-32.png',
     'icon-180.png',
@@ -82,10 +83,12 @@ self.addEventListener('fetch', function (e) {
         return;
     }
 
-    // باقي ملفات التطبيق: من الكاش فورًا، والتحديث في الخلفية
+    // باقي ملفات التطبيق: من الكاش فورًا، والتحديث في الخلفية.
+    // المطابقة بالرابط كامل (بالبصمة) — لو استخدمنا ignoreSearch هنا،
+    // المتصفح بيرجّع نسخة قديمة من v2core/v2boot/qbank بعد أي تحديث.
     e.respondWith((async function () {
         const cache = await caches.open(CACHE);
-        const hit = await cache.match(req, { ignoreSearch: true });
+        const hit = await cache.match(req);
         if (hit) {
             fetch(req).then(function (r) { if (r && r.ok) cache.put(req, r.clone()); }).catch(function () { });
             return hit;
