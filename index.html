@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-84 -->
+    <!-- build-stamp: 20261222v2-90 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -45,13 +45,13 @@
         
         <!-- Top App Header -->
         <header class="bg-gradient-to-l from-indigo-600 to-violet-700 text-white p-5 rounded-b-3xl shadow-lg relative">
-            <div class="flex justify-between items-center mb-2">
-                <div>
+            <div class="flex items-center mb-2 gap-2">
+                <div class="shrink-0">
                     <span class="text-xs bg-indigo-500/50 px-2.5 py-1 rounded-full font-medium">نظام إدارة السنتر الذكي</span>
                     <h1 class="text-2xl font-black mt-1">سنتر المستقبل</h1>
                 </div>
-                <div class="w-11 h-11 bg-white rounded-2xl flex items-center justify-center shadow-md ring-1 ring-white/30 p-1">
-                    <img src="logo-emblem.png" alt="سنتر المستقبل" class="w-full h-full object-contain">
+                <div class="flex-1 flex items-center justify-center">
+                    <img src="logo-emblem.png" alt="سنتر المستقبل" class="object-contain shrink-0 drop-shadow-sm" style="width:60px;height:60px;transform:translateY(7px)">
                 </div>
             </div>
             <p class="text-indigo-100 text-xs mt-1 opacity-90">إدارة شاملة للطلاب، المعلمين، الحضور والمصروفات بكل سهولة.</p>
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-84"></script>
+    <script src="v2core.js?v=20261222v2-90"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -429,10 +429,10 @@
             return `
                 <div class="space-y-6">
                     <!-- ابدأ الحصة: مدخل ثابت كل يوم، حتى لو مفيش حصص النهاردة -->
-                    <button onclick="sessPickOpen()" class="w-full bg-gradient-to-br from-indigo-600 to-violet-600 text-white rounded-2xl p-4 flex items-center justify-between gap-3 text-right shadow-md shadow-indigo-200">
+                    <button onclick="sessPickOpen()" class="w-full bg-gradient-to-br from-indigo-600 to-violet-700 text-white rounded-2xl p-4 flex items-center justify-between gap-3 text-right shadow-md shadow-indigo-200">
                         <div class="min-w-0">
                             <p class="text-sm font-black">ابدأ الحصة</p>
-                            <p class="text-[11px] text-indigo-100 mt-0.5">حضور وتسميع وواجب ودفع في شاشة واحدة</p>
+                            <p class="text-[11px] text-white/85 mt-0.5">حضور وتسميع وواجب ودفع في شاشة واحدة</p>
                         </div>
                         <i class="fa-solid fa-play text-base shrink-0"></i>
                     </button>
@@ -7706,7 +7706,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-84"></script>
-    <script src="qbank.js?v=20261222v2-84"></script>
+    <script src="v2boot.js?v=20261222v2-90"></script>
+    <script src="qbank.js?v=20261222v2-90"></script>
 </body>
 </html>
