@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE="https://misteryahia-center-v2.surge.sh"
-          FILES="index.html v2core.js v2boot.js qbank.js supabase.js sw.js tw.css cairo.css fa.css manifest.json sql.html sql-qbank.html"
+          FILES="index.html v2core.js v2boot.js qbank.js supabase.js sw.js tw.css cairo.css fa.css manifest.json sql.html sql-qbank.html logo-emblem.png"
           mkdir -p /tmp/live
           for f in $FILES; do
             curl -fsS --retry 3 --retry-delay 2 -o "/tmp/live/$f" "$BASE/$f?run=$GITHUB_RUN_ID"
