@@ -402,10 +402,17 @@ const V2 = (function () {
         async hasStaff() {
             await loadSupabase();
             const c = sb();
-            const rpc = await c.rpc('staff_exists');
-            if (!rpc.error) return !!rpc.data;
-            const { data } = await c.from('staff').select('user_id').limit(1);
-            return !!(data && data.length);
+            // الفحص لو فشل لأي سبب (شبكة، خطأ سيرفر، صلاحيات) بنفترض إن فيه حسابات:
+            // شاشة «أول تشغيل» تظهر بس لما السيرفر يقول صريح إن مفيش ولا حساب.
+            try {
+                const rpc = await c.rpc('staff_exists');
+                if (!rpc.error) return !!rpc.data;
+            } catch (e) { return true; }
+            try {
+                const r = await c.from('staff').select('user_id').limit(1);
+                if (r.error) return true;          // مش قادرين نتأكد: الدخول أأمن
+                return !!(r.data && r.data.length);
+            } catch (e) { return true; }
         },
         async createStaff(p) {
             await loadSupabase();
@@ -951,7 +958,13 @@ const V2 = (function () {
             <input id="v2-p" type="password" class="${gateCls.inp}" dir="ltr">
             <button id="v2-go" class="${gateCls.btn}">اعمل الحساب وابدأ</button>
             <p id="v2-err" class="text-[11px] font-bold text-rose-600 mt-3 text-center"></p>
+            <div class="mt-4 pt-3 border-t border-slate-100 text-center">
+                <p class="text-[11px] text-slate-500 leading-5">السنتر شغال وعندك حساب بالفعل؟ متعملش حساب جديد — الحساب الجديد بيعمل صاحب سنتر تاني.</p>
+                <button id="v2-have" class="mt-2 w-full py-3 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-sm font-black">عندي حساب بالفعل — دخول</button>
+            </div>
         </div>`;
+        const have = document.getElementById('v2-have');
+        if (have) have.onclick = function () { showLogin(); };
         document.getElementById('v2-go').onclick = async () => {
             const n = document.getElementById('v2-n').value.trim();
             const u = document.getElementById('v2-u').value.trim().toLowerCase();
