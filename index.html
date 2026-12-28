@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-100 -->
+    <!-- build-stamp: 20261222v2-101 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-100"></script>
+    <script src="v2core.js?v=20261222v2-101"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -4769,9 +4769,23 @@
             showToast('الكل حاضر');
         }
 
+        // شاشة الحصة كانت بتقبل أرقام بس، فعلامة الغياب اللي بتتسجل من تاب الدرجات
+        // كانت بتوصل هنا وتضيع (خانة فاضية). دلوقتي بتتقري وبتتعرض «غ».
+        function sessNormMark(v) {
+            const t = String(v == null ? '' : v).trim();
+            if (t === '') return '';
+            if (/^[-—–غـ]+$/.test(t)) return MARKS.ABS;
+            if (/^[xX×]$/.test(t)) return MARKS.X;
+            if (t === '⟵' || t === '←') return MARKS.OTHER;
+            const ar = t.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.').replace(',', '.').replace('½', '.5');
+            const n = Number(ar);
+            if (ar !== '' && isFinite(n)) return n;
+            return null;
+        }
         function sessGrade(eid, col, val) {
-            if (val === '' || val == null) delete SS[col][eid];
-            else SS[col][eid] = val;
+            const nv = sessNormMark(val);
+            if (nv === null || nv === '') delete SS[col][eid];
+            else SS[col][eid] = nv;
             sessSaveDraft();
             const g = groupById(SS.gid);
             const s = sessFindSession(g, SS.date);
@@ -4794,14 +4808,18 @@
             const g = groupById(SS.gid);
             const s = sessFindSession(g, SS.date);
             const max = sessMax(g, s, col);
-            let v = el.value;
-            if (v === '') return;
-            let n = Number(v);
-            if (!isFinite(n)) { el.value = ''; sessGrade(el.getAttribute('data-eid'), col, ''); return; }
+            const eid = el.getAttribute('data-eid');
+            const nv = sessNormMark(el.value);
+            if (nv === '' ) { el.value = ''; sessGrade(eid, col, ''); return; }
+            if (nv === MARKS.ABS) { el.value = 'غ'; sessGrade(eid, col, 'غ'); return; }
+            if (nv === MARKS.X) { el.value = 'X'; sessGrade(eid, col, 'X'); return; }
+            if (nv === MARKS.OTHER) { el.value = '⟵'; sessGrade(eid, col, '⟵'); return; }
+            if (nv === null) { el.value = ''; sessGrade(eid, col, ''); return; }
+            let n = nv;
             if (n < 0) n = 0;
             if (n > max) n = max;
             el.value = String(n);
-            sessGrade(el.getAttribute('data-eid'), col, String(n));
+            sessGrade(eid, col, String(n));
         }
 
         function sessSave() {
@@ -4849,9 +4867,10 @@
                     if (col === 't' && !tOpen) return;   // امتحان أو من غير تسميع: الخانة دي مابتتلمسش
                     const val = SS[col][st.id];
                     if (val === undefined) return;
+                    const out = (val === '' || val === MARKS.ABS || val === MARKS.X || val === MARKS.OTHER) ? val : Number(val);
                     const cur = getCell(g, s, st, col);
-                    if (String(cur) === String(val)) return;
-                    setCell(g, s, st, col, val === '' ? '' : Number(val));
+                    if (String(cur) === String(out)) return;
+                    setCell(g, s, st, col, out);
                     nG++;
                 });
             });
@@ -4878,10 +4897,11 @@
             };
             const num = (eid, col, max) => {
                 const val = SS[col][eid];
+                const shown = val === undefined ? '' : (val === MARKS.ABS ? 'غ' : val === MARKS.X ? 'X' : val === MARKS.OTHER ? '⟵' : esc(String(val)));
                 return `<div>
-                    <input data-eid="${eid}" type="number" inputmode="numeric" min="0" max="${max}" value="${val === undefined ? '' : esc(String(val))}"
+                    <input data-eid="${eid}" type="text" inputmode="numeric" autocomplete="off" value="${shown}"
                         oninput="sessGrade('${eid}','${col}',this.value)" onblur="sessClamp(this,'${col}')"
-                        class="w-full h-12 rounded-xl border border-slate-200 bg-white text-center text-lg font-black text-slate-800 focus:border-indigo-400 focus:outline-none" placeholder="—">
+                        class="w-full h-12 rounded-xl border border-slate-200 bg-white text-center text-lg font-black text-slate-800 focus:border-indigo-400 focus:outline-none" placeholder="·">
                     <p id="ss-warn-${eid}-${col}" style="display:none" class="text-[9px] font-bold text-rose-600 mt-0.5">أكبر من ${max}</p>
                 </div>`;
             };
@@ -4940,11 +4960,11 @@
                             const ec = s ? examCell(g, s, x) : { v: '', mx: maxE };
                             const exv = ec.v;
                             return `<div><p class="text-[10px] font-bold text-amber-600 mb-1">درجة الامتحان <span class="text-amber-400">/${ec.mx}</span></p>
-                                <div class="w-full h-12 rounded-xl border border-amber-200 bg-amber-50 flex items-center justify-center text-lg font-black text-amber-800">${exv === '' || exv == null ? '—' : esc(String(exv))}</div></div>`;
+                                <div class="w-full h-12 rounded-xl border border-amber-200 bg-amber-50 flex items-center justify-center text-lg font-black text-amber-800">${exv === '' || exv == null ? '·' : (exv === MARKS.ABS ? 'غ' : esc(String(exv)))}</div></div>`;
                         })() : noT ? '' : `<div><p class="text-[10px] font-bold text-slate-500 mb-1">تسميع <span class="text-slate-300">/${maxT}</span></p>${num(x.id, 't', maxT)}</div>`}
                         <div><p class="text-[10px] font-bold text-slate-500 mb-1">واجب <span class="text-slate-300">/${maxH}</span></p>${num(x.id, 'v', maxH)}</div>
                     </div>
-                    ${(!isExam && s) ? (() => { const ev = sessCellAny(g, d, x, 'm'); return (ev === '' || ev == null) ? '' : `<p class="text-[10px] font-black text-amber-700 mt-1.5 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">درجة الامتحان: ${esc(String(ev))} /${maxE} <span class="text-amber-500 font-bold">· متسجلة من تاب الدرجات</span></p>`; })() : ''}
+                    ${(!isExam && s) ? (() => { const ev = sessCellAny(g, d, x, 'm'); return (ev === '' || ev == null) ? '' : `<p class="text-[10px] font-black text-amber-700 mt-1.5 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">درجة الامتحان: ${ev === MARKS.ABS ? 'غ' : esc(String(ev))} /${maxE} <span class="text-amber-500 font-bold">· متسجلة من تاب الدرجات</span></p>`; })() : ''}
                 </div>`).join('') || '<p class="text-center text-[11px] text-slate-400 py-4">المجموعة ملهاش طلاب</p>'}
 
                 <div class="fixed z-30 bg-gradient-to-t from-white via-white/95 to-transparent" style="bottom:84px;left:50%;transform:translateX(-50%);width:100%;max-width:28rem;padding:0.5rem 1rem;">
@@ -7845,7 +7865,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-100"></script>
-    <script src="qbank.js?v=20261222v2-100"></script>
+    <script src="v2boot.js?v=20261222v2-101"></script>
+    <script src="qbank.js?v=20261222v2-101"></script>
 </body>
 </html>
