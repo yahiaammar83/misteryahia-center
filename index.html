@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-99 -->
+    <!-- build-stamp: 20261222v2-100 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-99"></script>
+    <script src="v2core.js?v=20261222v2-100"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -6301,6 +6301,7 @@
             t = t.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.').replace(',', '.').replace(/\s+/g, '');
             if (/^[xX×]$/.test(t)) return { ok: true, val: MARKS.X };
             if (/^[-—–]$/.test(t)) return { ok: true, val: MARKS.ABS };
+            if (/^غـ?$/.test(t)) return { ok: true, val: MARKS.ABS };
             if (t === '⟵' || t === '←') return { ok: true, val: MARKS.OTHER };
             t = t.replace('½', '.5');
             if (/^\d+\.5$|^\d+$|^\d*\.\d+$/.test(t) || /^\d+\.5$/.test(t)) {
@@ -6308,7 +6309,7 @@
                 if (n > max) return { ok: false, err: 'الدرجة أكبر من ' + max + ' (الدرجة النهائية للخانة)' };
                 return { ok: true, val: n };
             }
-            return { ok: false, err: 'اكتب رقماً أو X أو — أو ⟵' };
+            return { ok: false, err: 'اكتب رقماً أو X أو غ أو ⟵' };
         }
 
         function markClass(v) {
@@ -6484,10 +6485,10 @@
                 return `<div id="grow-${st.id}" onclick="gSelect('${st.id}')" class="flex items-center gap-3 p-3 rounded-2xl border ${act ? 'border-indigo-500 bg-indigo-50' : 'border-slate-100 bg-white'} shadow-sm cursor-pointer">
                     <span class="w-6 text-center text-[11px] text-slate-400 font-bold">${i + 1}</span>
                     <span class="flex-1 text-sm font-bold text-slate-800">${esc(st.name)}</span>
-                    <span class="min-w-[3rem] text-center px-2 py-1.5 rounded-xl border text-sm font-black ${markClass(v)}">${v === '' ? '·' : v}</span>
+                    <span class="min-w-[3rem] text-center px-2 py-1.5 rounded-xl border text-sm font-black ${markClass(v)}">${v === '' ? '·' : (v === MARKS.ABS ? 'غ' : v)}</span>
                 </div>`;
             }).join('');
-            const legend = `<p class="text-[11px] text-slate-400 leading-5">X = صفر (حاضر ومافيش درجة، بيدخل في المتوسط) &nbsp;•&nbsp; — = غياب &nbsp;•&nbsp; ⟵ = حضر في مجموعة تانية &nbsp;(— و ⟵ ما بيدخلوش في المتوسط)</p>`;
+            const legend = `<p class="text-[11px] text-slate-400 leading-5">X = صفر (حاضر ومافيش درجة، بيدخل في المتوسط) &nbsp;•&nbsp; غ = غياب &nbsp;•&nbsp; ⟵ = حضر في مجموعة تانية &nbsp;(غ و ⟵ ما بيدخلوش في المتوسط)</p>`;
             return `<div class="space-y-3">${sessBar}${colBar}${bulkBar}<div class="space-y-2" style="padding-bottom:${GS.active ? 260 : 8}px">${rows}</div>${legend}</div>${gPanelHTML(g, s)}`;
         }
 
@@ -6577,16 +6578,16 @@
                     <button onclick="gSelect(null)" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 text-xs"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 <div class="mb-2">
-                    <input id="g-input" type="text" inputmode="decimal" autocomplete="off" value="${v === '' ? '' : esc(v)}" placeholder="الدرجة" onkeydown="if(event.key==='Enter'){event.preventDefault();gSave(1);}" class="w-full min-h-[3.75rem] bg-slate-50 border-2 border-indigo-200 focus:border-indigo-500 rounded-xl px-3 py-3 text-2xl font-black text-center outline-none">
+                    <input id="g-input" type="text" inputmode="decimal" autocomplete="off" value="${v === '' ? '' : (v === MARKS.ABS ? 'غ' : esc(v))}" placeholder="الدرجة" onkeydown="if(event.key==='Enter'){event.preventDefault();gSave(1);}" class="w-full min-h-[3.75rem] bg-slate-50 border-2 border-indigo-200 focus:border-indigo-500 rounded-xl px-3 py-3 text-2xl font-black text-center outline-none">
                 </div>
                 <div class="mb-2">
                     <button id="g-save" onclick="gSave(1)" class="w-full py-3.5 rounded-xl bg-indigo-600 text-white text-base font-bold">حفظ والتالي <i class="fa-solid fa-angles-left"></i></button>
                 </div>
                 <div class="grid grid-cols-4 gap-1.5 text-[11px] font-bold leading-tight">
                     <button id="g-mark-x" onclick="gMark('X')" class="py-2.5 rounded-xl bg-rose-100 text-rose-700">X صفر</button>
-                    <button id="g-mark-abs" onclick="gMark('—')" class="py-2.5 rounded-xl bg-slate-200 text-slate-700">— غياب</button>
+                    <button id="g-mark-abs" onclick="gMark('—')" class="py-2.5 rounded-xl bg-slate-200 text-slate-700">غياب غـ</button>
                     <button id="g-mark-oth" onclick="gMark('⟵')" class="py-2.5 rounded-xl bg-yellow-100 text-yellow-700">⟵ مجموعة تانية</button>
-                    <button id="g-mark-clear" onclick="gMark('')" class="py-2.5 rounded-xl bg-white border border-slate-200 text-slate-500">مسح</button>
+                    <button id="g-skip" onclick="gSkip()" class="py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600">تخطي</button>
                 </div>
             </div>`;
         }
@@ -6701,6 +6702,20 @@
             gAdvance(advance);
         }
         function gMark(m) { if (!gWrite(m)) return; gAdvance(m === '' ? 0 : 1); }
+        // «تخطي»: بينقل للطالب اللي بعده من غير ما يكتب حاجة ومن غير ما يمسح درجة موجودة.
+        // عند آخر طالب بيقفل النافذة زي ما هي، من غير أي كتابة.
+        function gSkip() {
+            const g = curGroup();
+            if (!g || !GS.active) return;
+            const idx = g.students.findIndex(x => String(x.id) === String(GS.active));
+            if (idx >= 0 && idx < g.students.length - 1) {
+                GS.active = g.students[idx + 1].id;
+                renderContent(); gFocus();
+                return;
+            }
+            GS.active = null; renderContent();
+            showToast('ده آخر طالب في المجموعة');
+        }
         function gAdvance(step) {
             const g = curGroup();
             const idx = g.students.findIndex(x => String(x.id) === String(GS.active));
@@ -7830,7 +7845,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-99"></script>
-    <script src="qbank.js?v=20261222v2-99"></script>
+    <script src="v2boot.js?v=20261222v2-100"></script>
+    <script src="qbank.js?v=20261222v2-100"></script>
 </body>
 </html>
