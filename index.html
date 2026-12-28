@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-98 -->
+    <!-- build-stamp: 20261222v2-99 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-98"></script>
+    <script src="v2core.js?v=20261222v2-99"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -4315,7 +4315,44 @@
 
         function sessFindSession(g, date) {
             if (!g) return null;
-            return (g.sessions || []).find(s => String(s.date) === String(date)) || null;
+            const hits = (g.sessions || []).filter(s => String(s.date) === String(date));
+            if (!hits.length) return null;
+            if (hits.length === 1) return hits[0];
+            return sessRichSession(g, date) || hits[0];
+        }
+        // ممكن يكون فيه أكتر من حصة بنفس اليوم (اتعملت قبل الإصلاح). بنختار اللي فيها درجات فعلاً،
+        // وبنقرا الدرجة من أي حصة في اليوم ده، عشان اللي سجّله في تاب الدرجات ما يضيعش.
+        function sessRichSession(g, date) {
+            const list = (g.sessions || []).filter(s => String(s.date) === String(date));
+            if (list.length < 2) return list[0] || null;
+            const book = gBook();
+            let best = list[0], bestN = -1;
+            list.forEach(s => {
+                const pre = String(g.id) + '|' + String(s.id) + '|';
+                const n = Object.keys(book).filter(k => k.indexOf(pre) === 0 && book[k] && (book[k].t != null || book[k].v != null || book[k].h != null || book[k].m != null)).length;
+                if (n > bestN) { bestN = n; best = s; }
+            });
+            return best;
+        }
+        function sessCellAny(g, date, st, col) {
+            const list = (g.sessions || []).filter(x => String(x.date) === String(date));
+            for (let i = 0; i < list.length; i++) {
+                const v = getCell(g, list[i], st, col);
+                if (v !== '' && v != null) return v;
+            }
+            return '';
+        }
+        // آخر يوم تاني في نفس المجموعة عليه درجات (بنستخدمه في تنبيه «درجاتك على يوم تاني»)
+        function sessLastDatedMarks(g, skipDate) {
+            const book = gBook();
+            const dates = [];
+            (g.sessions || []).forEach(s => {
+                if (String(s.date) === String(skipDate)) return;
+                const pre = String(g.id) + '|' + String(s.id) + '|';
+                if (Object.keys(book).some(k => k.indexOf(pre) === 0)) dates.push(String(s.date));
+            });
+            dates.sort();
+            return dates.length ? dates[dates.length - 1] : null;
         }
         function sessDrafts() { try { return JSON.parse(localStorage.getItem('center_sessdraft') || '{}') || {}; } catch (e) { return {}; } }
         function sessDraftFor(gid, date) { return sessDrafts()[String(gid) + '|' + String(date)] || null; }
@@ -4349,10 +4386,10 @@
                     // في حصة الامتحان أو حصة من غير تسميع مبنقراش خانة التسميع أصلاً،
                     // عشان ما تتكتبش بالغلط ولا تتغير قيمتها
                     if (sessTEditable(g, s)) {
-                        const t = getCell(g, s, st, 't');
+                        const t = sessCellAny(g, d, st, 't');
                         if (t !== '' && t != null) SS.t[st.id] = t;
                     }
-                    const v = getCell(g, s, st, 'v');
+                    const v = sessCellAny(g, d, st, 'v');
                     if (v !== '' && v != null) SS.v[st.id] = v;
                 }
             });
@@ -4878,6 +4915,15 @@
                     ${bulkBarHTML(g)}
                 </div>
 
+                ${(() => {
+                    const other = (st.nT + st.nV) ? null : sessLastDatedMarks(g, d);
+                    if (!other) return '';
+                    return `<div class="bg-sky-50 border border-sky-100 rounded-2xl px-3 py-2.5">
+                        <p class="text-[11px] font-black text-sky-800 leading-5">مفيش درجات مسجلة على ${esc(fmtDate(d))} في ${esc(g.name)}.</p>
+                        <p class="text-[10px] font-bold text-sky-700 leading-4 mt-0.5">الدرجات بتتحفظ على الحصة اللي سجلتها فيها. آخر يوم فيه درجات: ${esc(fmtDate(other))}.</p>
+                        <button onclick="sessOpen('${esc(String(g.id))}','${esc(other)}')" class="mt-2 text-[10px] font-black text-sky-800 bg-white border border-sky-200 rounded-xl px-3 py-1.5">افتح حصة ${esc(fmtDate(other))}</button>
+                    </div>`;
+                })()}
                 ${stus.map((x, i) => `<div class="bg-white border border-slate-100 rounded-2xl p-2.5 shadow-sm">
                     <div class="flex items-center justify-between gap-2">
                         <span class="text-sm font-black text-slate-800 truncate">${i + 1}. ${esc(x.name)}</span>
@@ -4898,6 +4944,7 @@
                         })() : noT ? '' : `<div><p class="text-[10px] font-bold text-slate-500 mb-1">تسميع <span class="text-slate-300">/${maxT}</span></p>${num(x.id, 't', maxT)}</div>`}
                         <div><p class="text-[10px] font-bold text-slate-500 mb-1">واجب <span class="text-slate-300">/${maxH}</span></p>${num(x.id, 'v', maxH)}</div>
                     </div>
+                    ${(!isExam && s) ? (() => { const ev = sessCellAny(g, d, x, 'm'); return (ev === '' || ev == null) ? '' : `<p class="text-[10px] font-black text-amber-700 mt-1.5 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1">درجة الامتحان: ${esc(String(ev))} /${maxE} <span class="text-amber-500 font-bold">· متسجلة من تاب الدرجات</span></p>`; })() : ''}
                 </div>`).join('') || '<p class="text-center text-[11px] text-slate-400 py-4">المجموعة ملهاش طلاب</p>'}
 
                 <div class="fixed z-30 bg-gradient-to-t from-white via-white/95 to-transparent" style="bottom:84px;left:50%;transform:translateX(-50%);width:100%;max-width:28rem;padding:0.5rem 1rem;">
@@ -6738,7 +6785,21 @@
             const groups = gGroups(), g = groups.find(x => x.id === GS.gid);
             const maxeEl = document.getElementById('ss-maxe');
             const vals = { date: document.getElementById('ss-date').value, maxT: parseFloat(document.getElementById('ss-maxt').value) || 10, maxH: parseFloat(document.getElementById('ss-maxh').value) || 10, maxE: parseFloat(maxeEl ? maxeEl.value : '') || 30, exam: document.getElementById('ss-exam').checked, noT: document.getElementById('ss-not').checked };
-            if (sid) { const hit = g.sessions.find(x => String(x.id) === String(sid)); if (!hit) { showToast('مش لاقي الحصة دي، اقفل وافتح تاني', 'error'); return; } Object.assign(hit, vals); }
+            const clash = (g.sessions || []).find(x => String(x.date) === String(vals.date) && String(x.id) !== String(sid || ''));
+            if (sid) {
+                const hit = g.sessions.find(x => String(x.id) === String(sid));
+                if (!hit) { showToast('مش لاقي الحصة دي، اقفل وافتح تاني', 'error'); return; }
+                if (clash) { showToast('فيه حصة تانية بنفس اليوم — غيّر التاريخ أو احذف التانية', 'error'); return; }
+                Object.assign(hit, vals);
+            }
+            else if (clash) {
+                // اليوم ده فيه حصة بالفعل: بنكمل عليها بدل ما نعمل حصة تانية بنفس التاريخ
+                Object.assign(clash, vals); GS.sid = clash.id;
+                g.sessions.sort((a, b) => a.date.localeCompare(b.date));
+                lsSet('gradegroups', groups); GS.active = null; closeModal(); renderContent();
+                showToast('اليوم ده فيه حصة بالفعل — سجلنا على نفس الحصة');
+                return;
+            }
             else { const s = Object.assign({ id: uid() }, vals); g.sessions.push(s); GS.sid = s.id; }
             g.sessions.sort((a, b) => a.date.localeCompare(b.date));
             lsSet('gradegroups', groups); GS.active = null;
@@ -7769,7 +7830,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-98"></script>
-    <script src="qbank.js?v=20261222v2-98"></script>
+    <script src="v2boot.js?v=20261222v2-99"></script>
+    <script src="qbank.js?v=20261222v2-99"></script>
 </body>
 </html>
