@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-101 -->
+    <!-- build-stamp: 20261222v2-107 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-101"></script>
+    <script src="v2core.js?v=20261222v2-107"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -422,76 +422,111 @@
         }
 
         // --- 1. Dashboard View ---
+        // ===== الرئيسية: مهام النهاردة وأزرار توصلك للخطوة اللي بعدها =====
+        // قاعدة الشاشة: كل مهمة يومية ليها مدخل واحد بس هنا. المسارات القديمة
+        // زي ما هي في تاباتها (الحضور / الدرجات / دفع الحصص / المتابعة) — مفيش حاجة اتشالت.
+        function homeDone(g, d, att) {
+            return (att || attAll()).some(a => String(a.groupId) === String(g.id) && String(a.date) === String(d));
+        }
+        // متأخرات الشهر الحالي لكل الطلاب النشطين (نفس حساب شاشة الدفع: spInfo)
+        function homeDues() {
+            if (window.V2 && !V2.canFinance()) return { n: 0, total: 0 };
+            const ym = todayISO().slice(0, 7);
+            let n = 0, total = 0;
+            try {
+                activeStudents().forEach(s => {
+                    const r = spInfo(s, ym, null);
+                    if (r && r.due && r.due.remaining > 0) { n++; total += r.due.remaining; }
+                });
+            } catch (e) { }
+            return { n: n, total: Math.round(total * 100) / 100 };
+        }
+
+        // سطر وقت الحصة في الرئيسية: الوقت لوحده (اليوم مكتوب فوق أصلاً)
+        function homeWhen(g) {
+            const t = fmtTime(g.start || g.time);
+            const e = g.end ? fmtTime(g.end) : '';
+            if (!t) return groupSchedule(g) || 'بدون وقت';
+            return e ? t + ' - ' + e : t;
+        }
+
         function getDashboardHTML() {
-            const students = DB.get('students');
-            const teachers = DB.get('teachers');
+            const d = todayISO();
+            const day = todayDayName();
+            const att = attAll();
+            const todays = todayGroups();
+            const doneN = todays.filter(g => homeDone(g, d, att)).length;
+            const leftN = todays.length - doneN;
+            const firstLeft = todays.find(g => !homeDone(g, d, att));
+            const streaks = absStreaks();
+            const dues = homeDues();
+
+            const taskRow = g => {
+                const done = homeDone(g, d, att);
+                const draft = sessDraftFor(g.id, d);
+                return `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${groupColor(g)}"></span>
+                        <p class="text-sm font-black text-slate-800 truncate flex-1">${esc(g.name)}</p>
+                        <span class="text-[10px] font-black shrink-0 ${done ? 'text-emerald-600' : (draft ? 'text-amber-600' : 'text-slate-400')}">${done ? '✓ اتحفظت' : (draft ? 'مسودة' : 'لسه')}</span>
+                    </div>
+                    <p class="text-[11px] text-slate-500 mt-0.5">${esc(homeWhen(g))} · ${grpStu((g.students || []).length)}</p>
+                    <div class="flex gap-1.5 mt-2">
+                        <button onclick="sessOpen('${g.id}')" class="flex-1 bg-indigo-600 text-white py-2.5 rounded-xl text-[11px] font-black">${done ? 'افتح الحصة' : 'ابدأ الحصة'}</button>
+                        <button onclick="goGroupGrades('${g.id}')" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">درجات</button>
+                    </div>
+                </div>`;
+            };
+
+            const attnRow = (label, sub, fn, btn) => `<div class="flex items-center gap-2">
+                <div class="min-w-0 flex-1">
+                    <p class="text-[12px] font-black text-slate-800 truncate">${label}</p>
+                    <p class="text-[10px] font-bold text-slate-400 truncate">${sub}</p>
+                </div>
+                <button onclick="${fn}" class="shrink-0 text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-100 px-3 py-2 rounded-xl">${btn}</button>
+            </div>`;
+
+            const attn = [];
+            if (streaks.length) attn.push(attnRow('غياب متكرر', streaks.length + ' طالب غابوا ورا بعض', "switchTab('followup')", 'متابعة'));
+            if (dues.n) attn.push(attnRow('متأخرات الشهر', dues.n + ' طالب · ' + money(dues.total) + ' ج', "switchTab('sessionpay')", 'تحصيل'));
 
             return `
-                <div class="space-y-6">
-                    <!-- ابدأ الحصة: مدخل ثابت كل يوم، حتى لو مفيش حصص النهاردة -->
-                    <button onclick="sessPickOpen()" class="w-full bg-gradient-to-br from-indigo-600 to-violet-700 text-white rounded-2xl p-4 flex items-center justify-between gap-3 text-right shadow-md shadow-indigo-200">
-                        <div class="min-w-0">
-                            <p class="text-sm font-black">ابدأ الحصة</p>
-                            <p class="text-[11px] text-white/85 mt-0.5">حضور وتسميع وواجب ودفع في شاشة واحدة</p>
+                <div class="space-y-3 pb-24">
+                    <button onclick="${firstLeft ? "sessOpen('" + firstLeft.id + "')" : "sessPickOpen()"}" class="w-full text-right bg-gradient-to-br from-indigo-600 to-violet-700 text-white rounded-2xl p-4 shadow-md shadow-indigo-200 flex items-center gap-3">
+                        <div class="min-w-0 flex-1">
+                            <p class="text-[11px] font-bold text-white/80">${esc(day)} · ${esc(fmtDate(d))}</p>
+                            <p class="text-lg font-black mt-0.5">${todays.length ? (leftN ? 'فاضل ' + leftN + ' حصة النهاردة' : 'حصص النهاردة خلصت ✓') : 'مفيش حصص النهاردة'}</p>
+                            <p class="text-[11px] text-white/85 mt-1">${firstLeft ? 'دوس تفتح: ' + esc(firstLeft.name) + ' · ' + esc(homeWhen(firstLeft)) : (todays.length ? 'اتحفظت ' + doneN + ' من ' + todays.length : 'افتح حصة من يوم تاني')}</p>
                         </div>
-                        <i class="fa-solid fa-play text-base shrink-0"></i>
+                        <i class="fa-solid fa-play text-sm shrink-0"></i>
                     </button>
 
-                    <!-- Today's Sessions -->
-                    ${getTodaySessionsHTML()}
+                    ${todays.length ? `<div class="space-y-2">${todays.map(taskRow).join('')}</div>`
+                        : `<button onclick="sessPickOpen()" class="w-full bg-white border border-slate-200 rounded-2xl p-4 text-right shadow-sm">
+                            <p class="text-sm font-black text-slate-800">ابدأ حصة من يوم تاني</p>
+                            <p class="text-[11px] text-slate-500 mt-0.5">اختار المجموعة والتاريخ وسجّل حضور ودرجات</p></button>`}
 
-                    <!-- Quick Actions Panel -->
-                    <div>
-                        <h3 class="text-sm font-bold text-slate-700 mb-3">الإجراءات السريعة</h3>
-                        <div class="grid grid-cols-2 gap-3">
-                            <button onclick="switchTab('students'); openAddStudentModal();" class="p-3 bg-white border border-slate-200 rounded-2xl hover:border-indigo-500 hover:shadow-md transition-all flex items-center gap-3 text-right">
-                                <div class="w-9 h-9 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center font-bold">
-                                    <i class="fa-solid fa-user-plus"></i>
-                                </div>
-                                <div>
-                                    <h4 class="text-xs font-bold text-slate-800">إضافة طالب</h4>
-                                    <p class="text-[10px] text-slate-400">سجل طالب جديد</p>
-                                </div>
-                            </button>
+                    ${attn.length ? `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                        <p class="text-[10px] font-black text-slate-400 mb-2">محتاج انتباه</p>
+                        <div class="space-y-2">${attn.join('')}</div>
+                    </div>` : ''}
 
-                            <button onclick="switchTab('attendance');" class="p-3 bg-white border border-slate-200 rounded-2xl hover:border-indigo-500 hover:shadow-md transition-all flex items-center gap-3 text-right">
-                                <div class="w-9 h-9 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center font-bold">
-                                    <i class="fa-solid fa-clipboard-check"></i>
-                                </div>
-                                <div>
-                                    <h4 class="text-xs font-bold text-slate-800">تسجيل الحضور</h4>
-                                    <p class="text-[10px] text-slate-400">متابعة حصص اليوم</p>
-                                </div>
-                            </button>
-                        </div>
+                    <div class="grid grid-cols-4 gap-1.5">
+                        <button onclick="sessPickOpen()" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
+                            <i class="fa-solid fa-play text-indigo-600"></i><span class="text-[10px] font-black text-slate-700">حصة</span></button>
+                        <button onclick="switchTab('grades')" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
+                            <i class="fa-solid fa-pen-to-square text-emerald-600"></i><span class="text-[10px] font-black text-slate-700">درجات</span></button>
+                        <button onclick="switchTab('sessionpay')" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
+                            <i class="fa-solid fa-coins text-amber-600"></i><span class="text-[10px] font-black text-slate-700">دفع</span></button>
+                        <button onclick="switchTab('followup')" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
+                            <i class="fa-solid fa-phone-volume text-rose-600"></i><span class="text-[10px] font-black text-slate-700">متابعة</span></button>
                     </div>
 
-                    <button onclick="openImport()" class="w-full bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex items-center justify-between gap-2 text-right">
-                        <div class="flex items-center gap-3">
-                            <div class="w-9 h-9 bg-violet-50 text-violet-600 rounded-xl flex items-center justify-center"><i class="fa-solid fa-file-import"></i></div>
-                            <div><h4 class="text-xs font-bold text-slate-800">استيراد من ملف</h4><p class="text-[10px] text-slate-400">درجات أو حضور من شيت Excel أو ملف JSON</p></div>
-                        </div>
-                        <i class="fa-solid fa-chevron-left text-slate-300 text-[10px]"></i>
+                    <button onclick="switchTab('students'); openAddStudentModal();" class="w-full bg-white border border-slate-200 rounded-2xl p-3 shadow-sm flex items-center gap-2 text-right">
+                        <span class="w-8 h-8 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center"><i class="fa-solid fa-user-plus text-[12px]"></i></span>
+                        <span class="text-[11px] font-black text-slate-700">إضافة طالب</span>
+                        <i class="fa-solid fa-chevron-left text-slate-300 text-[10px] mr-auto"></i>
                     </button>
-
-                    <!-- Recent Attendance Overview -->
-                    <div class="bg-white border border-slate-100 p-4 rounded-2xl shadow-sm">
-                        <div class="flex justify-between items-center mb-3">
-                            <h3 class="text-sm font-bold text-slate-700">آخر الحصص والحضور</h3>
-                            <button onclick="attOpenLog()" class="text-xs text-indigo-600 font-bold hover:underline">عرض الكل</button>
-                        </div>
-                        <div class="space-y-2">
-                            ${attAll().filter(a => !attOfArchived(a)).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.id) || 0) - (Number(a.id) || 0)).slice(0, 3).map(item => `
-                                <div class="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl text-xs">
-                                    <div>
-                                        <p class="font-bold text-slate-800">${item.studentName}</p>
-                                        <p class="text-[10px] text-slate-400">${attLine(item)}</p>
-                                    </div>
-                                    <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${attBadge(item.status)}">${item.status}</span>
-                                </div>
-                            `).join('') || '<p class="text-xs text-slate-400 text-center py-2">لا توجد سجلات حضور حديثة</p>'}
-                        </div>
-                    </div>
                 </div>
             `;
         }
@@ -2722,9 +2757,8 @@
                                 </div>
                                 ${isToday ? `<span class="shrink-0 text-[9px] font-black rounded-md px-1.5 py-0.5" style="background:${mixWhite(a, 0.72)};color:${groupInk(a)};border:1px solid ${hexA(a, 0.4)}">النهاردة</span>` : ''}
                             </div>
-                            <div class="grid grid-cols-3 gap-2 mt-3">
-                                <button onclick="grpAttOpen('${g.id}','')" class="py-2.5 rounded-xl text-[11px] font-black flex items-center justify-center gap-1" style="background:${fillBg(a)};color:#fff"><i class="fa-solid fa-clipboard-user text-[10px]"></i> حضور</button>
-                                <button onclick="grpPayTab('${g.id}')" class="py-2.5 rounded-xl bg-white text-[11px] font-black flex items-center justify-center gap-1" style="color:${groupInk(a)};border:1px solid ${hexA(a, 0.4)}"><i class="fa-solid fa-coins text-[10px]"></i> دفع</button>
+                            <div class="grid grid-cols-2 gap-2 mt-3">
+                                <button onclick="sessOpen('${g.id}')" class="py-2.5 rounded-xl text-[11px] font-black flex items-center justify-center gap-1" style="background:${fillBg(a)};color:#fff"><i class="fa-solid fa-play text-[10px]"></i> ابدأ الحصة</button>
                                 <button onclick="goGroupGrades('${g.id}')" class="py-2.5 rounded-xl bg-white text-[11px] font-black flex items-center justify-center gap-1" style="color:${groupInk(a)};border:1px solid ${hexA(a, 0.4)}"><i class="fa-solid fa-pen-to-square text-[10px]"></i> درجات</button>
                             </div>
                         </div>
@@ -2750,14 +2784,6 @@
                         <div>
                             <h2 class="text-lg font-black text-slate-800">تسجيل الحضور والغياب</h2>
                             <p class="text-xs text-slate-400">${fg ? 'حضور مجموعة ' + esc(fg.name) : 'متابعة حضور الحصص اليومية'}</p>
-                        </div>
-                        <div class="flex gap-2 shrink-0">
-                            <button onclick="openBulkAttendanceModal()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl text-xs font-bold shadow-md shadow-emerald-200 transition-all flex items-center gap-1">
-                                <i class="fa-solid fa-users"></i> حضور جماعي
-                            </button>
-                            <button onclick="openAddAttendanceModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-200 transition-all flex items-center gap-2">
-                                <i class="fa-solid fa-plus"></i> تسجل حصة
-                            </button>
                         </div>
                     </div>
                     <button onclick="openImport()" class="w-full bg-white border border-slate-200 text-slate-600 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"><i class="fa-solid fa-file-import"></i> استيراد من ملف</button>
@@ -4311,7 +4337,7 @@
         // بتستخدمها (نفس مفتاح group|session|entry ونفس المقاييس)، والدفع بيفتح
         // نفس شاشة الدفع الموجودة. مسودة كل حصة بتتحفظ على الجهاز لوحدها.
         // =====================================================================
-        const SS = { gid: null, date: null, att: {}, t: {}, v: {}, savedAt: 0 };
+        const SS = { gid: null, date: null, att: {}, t: {}, v: {}, m: {}, savedAt: 0 };
 
         function sessFindSession(g, date) {
             if (!g) return null;
@@ -4359,7 +4385,7 @@
         function sessSaveDraft() {
             try {
                 const all = sessDrafts();
-                all[SS.gid + '|' + SS.date] = { att: SS.att, t: SS.t, v: SS.v, ts: Date.now() };
+                all[SS.gid + '|' + SS.date] = { att: SS.att, t: SS.t, v: SS.v, m: SS.m, ts: Date.now() };
                 localStorage.setItem('center_sessdraft', JSON.stringify(all));
             } catch (e) { }
         }
@@ -4376,7 +4402,7 @@
             if (!g) return;
             if (!(g.students || []).length) { showToast('ضيف طلاب للمجموعة الأول', 'error'); openGroupRoster(gid); return; }
             const d = date || todayISO();
-            SS.gid = String(g.id); SS.date = d; SS.att = {}; SS.t = {}; SS.v = {}; SS.savedAt = 0;
+            SS.gid = String(g.id); SS.date = d; SS.att = {}; SS.t = {}; SS.v = {}; SS.m = {}; SS.savedAt = 0;
             const s = sessFindSession(g, d);
             const rows = grpAttRows(g, d);
             g.students.forEach(st => {
@@ -4391,6 +4417,11 @@
                     }
                     const v = sessCellAny(g, d, st, 'v');
                     if (v !== '' && v != null) SS.v[st.id] = v;
+                    // درجة الامتحان (م) بتتسجل من الشاشة دي دلوقتي — مش بتحوّله للدرجات
+                    if (sessIsExam(s)) {
+                        const mv = getCell(g, s, st, 'm');
+                        if (mv !== '' && mv != null) SS.m[st.id] = mv;
+                    }
                 }
             });
             const dr = sessDraftFor(SS.gid, SS.date);
@@ -4398,6 +4429,7 @@
                 Object.assign(SS.att, dr.att || {});
                 if (sessTEditable(g, s)) Object.assign(SS.t, dr.t || {});
                 Object.assign(SS.v, dr.v || {});
+                if (sessIsExam(s)) Object.assign(SS.m, dr.m || {});
             }
             switchTab('session');
         }
@@ -4516,6 +4548,20 @@
             return { dup: dup || null, sid: sid };
         }
 
+        // «نقل طالب لمجموعة تانية» من غير ما تسيب الشاشة: اختار الطالب وبعدها المجموعة.
+        // نفس مسار النقل الموجود: بيحفظ اللي اتكتب في الحصة الأول، والدرجات والمدفوعات
+        // القديمة بتفضل على المجموعة القديمة، وفيه تراجع.
+        function sessMovePick() {
+            const g = groupById(SS.gid);
+            if (!g) return;
+            const stus = g.students || [];
+            if (!stus.length) { showToast('مفيش طلاب في المجموعة', 'error'); return; }
+            openModal(`${modalHead('نقل طالب لمجموعة تانية')}
+                <p class="text-[11px] text-slate-500 mb-3">من <b class="text-slate-700">${esc(g.name)}</b> · اختار الطالب:</p>
+                <div class="space-y-2 max-h-[55vh] overflow-y-auto">${stus.map(st => `<button onclick="sessMoveOpen('${esc(String(st.id))}')" class="w-full text-right bg-white border border-slate-200 rounded-xl px-3 py-3"><span class="text-xs font-bold text-slate-700">${esc(st.name)}</span></button>`).join('')}</div>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+
         function sessMoveOpen(eid) {
             const g = groupById(SS.gid);
             const entry = sessMoveEntry(eid);
@@ -4568,10 +4614,10 @@
             const curAtt = SS.att[eid] || 'حاضر';
             const att = (curAtt !== (saved ? saved.status : 'حاضر')) ? curAtt : null;
             let t = null, v = null;
-            if (s && sessTEditable(g, s)) {
+            if (sessTEditable(g, s)) {
                 const val = SS.t[eid];
                 if (val !== undefined && String(val) !== '') {
-                    const cur = getCell(g, s, st, 't');
+                    const cur = s ? getCell(g, s, st, 't') : '';
                     if (String(val) !== String(cur === '' ? '' : cur)) t = val;
                 }
             }
@@ -4617,8 +4663,9 @@
             n++;
             // الدرجات: نفس setCell
             const tOpen = sessTEditable(g, s);
-            ['t', 'v'].forEach(col => {
+            ['t', 'v', 'm'].forEach(col => {
                 if (col === 't' && !tOpen) return;
+                if (col === 'm' && !sessIsExam(s)) return;
                 const val = SS[col][eid];
                 if (val === undefined || String(val) === '') return;
                 const cur = getCell(g, s, st, col);
@@ -4741,7 +4788,8 @@
             const c = (v) => vals.filter(x => x === v).length;
             const nT = stus.filter(st => SS.t[st.id] !== undefined && String(SS.t[st.id]) !== '').length;
             const nV = stus.filter(st => SS.v[st.id] !== undefined && String(SS.v[st.id]) !== '').length;
-            return { n: stus.length, h: c('حاضر'), l: c('متأخر'), a: c('غائب'), nT: nT, nV: nV };
+            const nE = stus.filter(st => SS.m[st.id] !== undefined && String(SS.m[st.id]) !== '').length;
+            return { n: stus.length, h: c('حاضر'), l: c('متأخر'), a: c('غائب'), nT: nT, nV: nV, nE: nE };
         }
 
         function sessSetAtt(eid, status) {
@@ -4800,7 +4848,8 @@
                 const head = sessIsExam(s) ? 'امتحان · درجة الامتحان من ' + sessMax(g, s, 'm')
                     : sessIsNoT(s) ? 'من غير تسميع · واجب من ' + sessMax(g, s, 'h')
                     : 'تسميع من ' + sessMax(g, s, 't') + ' · واجب من ' + sessMax(g, s, 'h');
-                line.innerText = head + (sessTEditable(g, s) ? ' · متسجل ' + nT + ' تسميع و' + nV + ' واجب' : ' · متسجل ' + nV + ' واجب');
+                const nEx = stus.filter(x => SS.m[x.id] !== undefined && String(SS.m[x.id]) !== '').length;
+                line.innerText = head + (sessIsExam(s) ? ' · متسجل ' + nEx + ' امتحان' : sessTEditable(g, s) ? ' · متسجل ' + nT + ' تسميع و' + nV + ' واجب' : ' · متسجل ' + nV + ' واجب');
             }
         }
 
@@ -4863,8 +4912,9 @@
             let nG = 0;
             const tOpen = sessTEditable(g, s);
             (g.students || []).forEach(st => {
-                ['t', 'v'].forEach(col => {
+                ['t', 'v', 'm'].forEach(col => {
                     if (col === 't' && !tOpen) return;   // امتحان أو من غير تسميع: الخانة دي مابتتلمسش
+                    if (col === 'm' && !sessIsExam(s)) return;   // خانة الامتحان بتتحفظ في حصة الامتحان بس
                     const val = SS[col][st.id];
                     if (val === undefined) return;
                     const out = (val === '' || val === MARKS.ABS || val === MARKS.X || val === MARKS.OTHER) ? val : Number(val);
@@ -4920,23 +4970,25 @@
                         <div class="bg-rose-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-rose-600">غايب</p><p id="ss-a" class="text-base font-black text-rose-700">${st.a}</p></div>
                     </div>
                     <div class="flex items-center justify-between gap-2 mt-2">
-                        <p id="ss-gcount" class="text-[10px] font-bold text-slate-400">${isExam ? 'امتحان · درجة الامتحان من ' + maxE : noT ? 'من غير تسميع · واجب من ' + maxH : 'تسميع من ' + maxT + ' · واجب من ' + maxH} · متسجل ${isExam ? st.nV + ' واجب' : noT ? st.nV + ' واجب' : st.nT + ' تسميع و' + st.nV + ' واجب'}</p>
+                        <p id="ss-gcount" class="text-[10px] font-bold text-slate-400">${isExam ? 'امتحان · درجة الامتحان من ' + maxE : noT ? 'من غير تسميع · واجب من ' + maxH : 'تسميع من ' + maxT + ' · واجب من ' + maxH} · متسجل ${isExam ? Object.keys(SS.m).length + ' امتحان' : noT ? st.nV + ' واجب' : st.nT + ' تسميع و' + st.nV + ' واجب'}</p>
                         <button onclick="sessAllPresent()" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl shrink-0">الكل حاضر</button>
                     </div>
                     ${isExam ? `<div class="mt-2 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2">
-                        <p class="text-[10px] font-black text-amber-800 leading-4">★ حصة امتحان: درجة الامتحان بتتسجل في خانة «امتحان (م)» في شاشة الدرجات. الدرجات القديمة اللي اتسجلت في التسميع لسه ظاهرة زي ما هي.</p>
-                        <button onclick="sessOpenGrades()" class="mt-1.5 text-[10px] font-black text-amber-700 underline">سجّل درجة الامتحان من شاشة الدرجات</button>
+                        <p class="text-[10px] font-black text-amber-800 leading-4">★ حصة امتحان: سجّل درجة الامتحان من ${maxE} في خانة «درجة الامتحان» تحت — وبتتحفظ مع «حفظ الحصة».</p>
                     </div>` : ''}
                     ${noT ? `<div class="mt-2 bg-violet-50 border border-violet-100 rounded-xl px-2.5 py-2">
                         <p class="text-[10px] font-black text-violet-700 leading-4">◦ الحصة دي من غير تسميع: الواجب بس، ومفيش خانة تسميع فيها.</p>
                     </div>` : ''}
                     ${SS.savedAt ? `<p class="text-[10px] font-black text-emerald-600 mt-2">✓ اتحفظت الحصة</p>` : ''}
-                    ${gGroups().filter(x => String(x.id) !== String(g.id) && (x.students || []).length).length ? `<button onclick="sessPullOpen()" class="mt-2 w-full text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-user-plus text-[9px] ml-1"></i>نقل طالب من مجموعة تانية لـ هنا</button>` : ''}
+                    ${gGroups().filter(x => String(x.id) !== String(g.id)).length ? `<div class="flex gap-1.5 mt-2">
+                        <button onclick="sessMovePick()" class="flex-1 text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-right-left text-[9px] ml-1"></i>نقل طالب لمجموعة تانية</button>
+                        ${gGroups().filter(x => String(x.id) !== String(g.id) && (x.students || []).length).length ? `<button onclick="sessPullOpen()" class="flex-1 text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-user-plus text-[9px] ml-1"></i>ضم طالب من مجموعة تانية</button>` : ''}
+                    </div>` : ''}
                     ${bulkBarHTML(g)}
                 </div>
 
                 ${(() => {
-                    const other = (st.nT + st.nV) ? null : sessLastDatedMarks(g, d);
+                    const other = (st.nT + st.nV + st.nE) ? null : sessLastDatedMarks(g, d);
                     if (!other) return '';
                     return `<div class="bg-sky-50 border border-sky-100 rounded-2xl px-3 py-2.5">
                         <p class="text-[11px] font-black text-sky-800 leading-5">مفيش درجات مسجلة على ${esc(fmtDate(d))} في ${esc(g.name)}.</p>
@@ -4957,10 +5009,9 @@
                     </div>
                     <div class="grid ${noT ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5 mt-2">
                         ${isExam ? (() => {
-                            const ec = s ? examCell(g, s, x) : { v: '', mx: maxE };
-                            const exv = ec.v;
-                            return `<div><p class="text-[10px] font-bold text-amber-600 mb-1">درجة الامتحان <span class="text-amber-400">/${ec.mx}</span></p>
-                                <div class="w-full h-12 rounded-xl border border-amber-200 bg-amber-50 flex items-center justify-center text-lg font-black text-amber-800">${exv === '' || exv == null ? '·' : (exv === MARKS.ABS ? 'غ' : esc(String(exv)))}</div></div>`;
+                            const legacy = s ? getCell(g, s, x, 't') : '';
+                            return `<div><p class="text-[10px] font-bold text-amber-600 mb-1">درجة الامتحان <span class="text-amber-400">/${maxE}</span></p>${num(x.id, 'm', maxE)}
+                                ${(legacy !== '' && legacy != null) ? `<p class="text-[9px] font-bold text-amber-600 mt-0.5">قديمًا في التسميع: ${legacy === MARKS.ABS ? 'غ' : esc(String(legacy))}</p>` : ''}</div>`;
                         })() : noT ? '' : `<div><p class="text-[10px] font-bold text-slate-500 mb-1">تسميع <span class="text-slate-300">/${maxT}</span></p>${num(x.id, 't', maxT)}</div>`}
                         <div><p class="text-[10px] font-bold text-slate-500 mb-1">واجب <span class="text-slate-300">/${maxH}</span></p>${num(x.id, 'v', maxH)}</div>
                     </div>
@@ -5259,7 +5310,7 @@
                     <button type="button" onclick="closeModal()" class="w-full text-slate-500 py-2 text-xs font-bold">إغلاق</button>
                 </div>`);
         }
-        function openSessionAtt(gid, date) { closeModal(); setTimeout(() => grpAttOpen(gid, date), 120); }
+        function openSessionAtt(gid, date) { closeModal(); setTimeout(() => sessOpen(gid, date || todayISO()), 120); }
         function goSessionGrades(gid, sid) {
             GS.gid = gid; GS.sid = sid; GS.active = null; GS.view = 'entry';
             const gg = groupById(gid), ss = gg && (gg.sessions || []).find(x => String(x.id) === String(sid));
@@ -5729,7 +5780,7 @@
                     </div>
 
                     <div class="flex gap-2">
-                        <button onclick="grpAttOpen('${g.id}','')" class="flex-1 py-3 rounded-xl bg-emerald-600 text-white text-xs font-black flex items-center justify-center gap-1.5"><i class="fa-solid fa-clipboard-user"></i> تسجيل الحضور</button>
+                        <button onclick="sessOpen('${g.id}')" class="flex-1 py-3 rounded-xl bg-emerald-600 text-white text-xs font-black flex items-center justify-center gap-1.5"><i class="fa-solid fa-play"></i> ابدأ الحصة</button>
                         <button onclick="openGroupRoster('${g.id}')" class="flex-1 py-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-100 text-xs font-black flex items-center justify-center gap-1.5"><i class="fa-solid fa-user-plus"></i> طلاب المجموعة</button>
                     </div>
 
@@ -7865,7 +7916,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-101"></script>
-    <script src="qbank.js?v=20261222v2-101"></script>
+    <script src="v2boot.js?v=20261222v2-107"></script>
+    <script src="qbank.js?v=20261222v2-107"></script>
 </body>
 </html>
