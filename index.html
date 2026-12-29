@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-107 -->
+    <!-- build-stamp: 20261222v2-110 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-107"></script>
+    <script src="v2core.js?v=20261222v2-110"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -285,6 +285,9 @@
         // بيرجع true لو اتعمل حاجة (يعني لسه جوّه التطبيق).
         function backOneLevel() {
             if (currentTab === 'session') { switchTab('dashboard'); return true; }
+            if (currentTab === 'ghub') { switchTab('subject'); return true; }
+            if (currentTab === 'subject') { switchTab('day'); return true; }
+            if (currentTab === 'day') { switchTab('dashboard'); return true; }
             if (typeof STU !== 'undefined' && STU.open != null) { closeStudent(); return true; }
             if (typeof GRP !== 'undefined' && GRP.open) { grpBack(); return true; }
             return false;
@@ -307,6 +310,15 @@
             switch (currentTab) {
                 case 'dashboard':
                     main.innerHTML = getDashboardHTML();
+                    break;
+                case 'day':
+                    main.innerHTML = getDaySubjectsHTML();
+                    break;
+                case 'subject':
+                    main.innerHTML = getSubjectGroupsHTML();
+                    break;
+                case 'ghub':
+                    main.innerHTML = getGroupHubHTML();
                     break;
                 case 'session':
                     main.innerHTML = getSessionHTML();
@@ -450,85 +462,321 @@
             return e ? t + ' - ' + e : t;
         }
 
-        function getDashboardHTML() {
-            const d = todayISO();
-            const day = todayDayName();
-            const att = attAll();
-            const todays = todayGroups();
-            const doneN = todays.filter(g => homeDone(g, d, att)).length;
-            const leftN = todays.length - doneN;
-            const firstLeft = todays.find(g => !homeDone(g, d, att));
-            const streaks = absStreaks();
-            const dues = homeDues();
+        // ===== تنقل الرئيسية: يوم ← مادة ← مجموعة ← ٧ تبويبات =====
+        // كل شاشة بتقرا من نفس البيانات الموجودة (مجموعات + حضور + درجات + مدفوعات)،
+        // ومفيش أي مسار قديم اتشال: تابات الحضور/الدرجات/دفع الحصص زي ما هي.
+        const GH = { day: null, subj: null, gid: null, tab: 'att', date: null, pct: 'month' };
+        const GH_TABS = [
+            ['students', 'طلاب المجموعة'],
+            ['att', 'تسجيل الحضور'],
+            ['pay', 'دفع'],
+            ['notes', 'ملاحظات الحصة'],
+            ['grades', 'تسجيل الدرجات'],
+            ['rank', 'ترتيب الطلاب'],
+            ['pct', 'نسبة الحضور']
+        ];
 
-            const taskRow = g => {
-                const done = homeDone(g, d, att);
-                const draft = sessDraftFor(g.id, d);
-                return `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
-                    <div class="flex items-center gap-2">
-                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${groupColor(g)}"></span>
-                        <p class="text-sm font-black text-slate-800 truncate flex-1">${esc(g.name)}</p>
-                        <span class="text-[10px] font-black shrink-0 ${done ? 'text-emerald-600' : (draft ? 'text-amber-600' : 'text-slate-400')}">${done ? '✓ اتحفظت' : (draft ? 'مسودة' : 'لسه')}</span>
+        // تاريخ اليوم المختار جوه الأسبوع الحالي (السبت أول يوم)
+        function dayDateISO(day) {
+            const i = ATT_WEEK.indexOf(String(day || ''));
+            if (i < 0) return todayISO();
+            const ti = ATT_WEEK.indexOf(todayDayName());
+            const diff = i - (ti < 0 ? 0 : ti);
+            const n = new Date();
+            const d = new Date(n.getFullYear(), n.getMonth(), n.getDate() + diff);
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            return d.getFullYear() + '-' + mm + '-' + dd;
+        }
+        function dayGroupsOf(day) {
+            return gGroups().filter(g => (g.days || []).indexOf(String(day)) !== -1)
+                .sort((a, b) => String(a.start || '99:99').localeCompare(String(b.start || '99:99')) || arCmp(a.name, b.name));
+        }
+        function daySubjectsOf(list) {
+            const out = [], at = {};
+            (list || []).forEach(g => {
+                const k = attSubjKey(g);
+                if (at[k] == null) { at[k] = { key: k, name: attSubjName(g), groups: [] }; out.push(at[k]); }
+                at[k].groups.push(g);
+            });
+            return out;
+        }
+        function homeOpenDay(day) { GH.day = day; GH.date = dayDateISO(day); switchTab('day'); }
+        function homeOpenSubj(key) { GH.subj = key; switchTab('subject'); }
+        function homeOpenGroup(gid) { GH.gid = String(gid); GH.tab = 'att'; switchTab('ghub'); }
+        function ghubSetDate(v) {
+            if (!v) return;
+            GH.date = String(v);
+            const w = new Date(String(v) + 'T00:00:00');
+            if (!isNaN(w.getTime())) GH.day = AR_DAY_NAMES[w.getDay()] || GH.day;
+            renderContent();
+        }
+        function ghubPctSet(v) { GH.pct = (v === 'all') ? 'all' : 'month'; renderContent(); }
+        function ghubTab(t) { GH.tab = t; renderContent(); window.scrollTo(0, 0); }
+        function ghubDate() { return GH.date || todayISO(); }
+
+        // ---------- ١) الرئيسية: أيام الأسبوع ----------
+        function getDashboardHTML() {
+            const today = todayDayName();
+            const all = gGroups();
+            const rows = ATT_WEEK.map(day => {
+                const gs = all.filter(g => (g.days || []).indexOf(day) !== -1);
+                const subs = daySubjectsOf(gs).length;
+                const on = day === today;
+                return `<button onclick="homeOpenDay('${day}')" class="w-full text-right rounded-2xl p-3.5 shadow-sm border flex items-center gap-3 ${on ? 'bg-gradient-to-br from-indigo-600 to-violet-700 text-white border-transparent' : 'bg-white border-slate-100'}">
+                    <div class="min-w-0 flex-1">
+                        <p class="text-sm font-black ${on ? '' : 'text-slate-800'}">${day}${on ? ' · النهاردة' : ''}</p>
+                        <p class="text-[11px] mt-0.5 ${on ? 'text-white/85' : 'text-slate-500'}">${gs.length ? gs.length + ' حصة · ' + subs + ' مادة' : 'مفيش حصص'}</p>
                     </div>
-                    <p class="text-[11px] text-slate-500 mt-0.5">${esc(homeWhen(g))} · ${grpStu((g.students || []).length)}</p>
+                    <i class="fa-solid fa-chevron-left text-[11px] ${on ? 'text-white/70' : 'text-slate-300'}"></i>
+                </button>`;
+            }).join('');
+            return `<div class="space-y-2 pb-24">
+                <div class="mb-1">
+                    <h2 class="text-lg font-black text-slate-800">أيام الأسبوع</h2>
+                    <p class="text-xs text-slate-400">${esc(today)} · ${esc(fmtDate(dayDateISO(today)))} · دوس على اليوم تشوف مواده</p>
+                </div>
+                ${rows}
+            </div>`;
+        }
+
+        // ---------- ٢) اليوم: المواد اللي ليها حصة في اليوم ده ----------
+        function getDaySubjectsHTML() {
+            const day = GH.day || todayDayName();
+            const gs = dayGroupsOf(day);
+            const subs = daySubjectsOf(gs);
+            const head = `<div class="flex items-center gap-2">
+                <button onclick="switchTab('dashboard')" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>الأيام</button>
+                <span class="text-[10px] font-bold text-slate-400">تاريخ الحصة</span>
+                <input type="date" id="ghub-date" value="${esc(GH.date || dayDateISO(day))}" onchange="ghubSetDate(this.value)" class="mr-auto bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
+            </div>
+            <div><h2 class="text-lg font-black text-slate-800">${esc(day)}</h2>
+            <p class="text-xs text-slate-400">${subs.length ? subs.length + ' مادة · ' + gs.length + ' حصة' : 'مفيش حصص في اليوم ده'}</p></div>`;
+            if (!subs.length) {
+                return `<div class="space-y-3 pb-24">${head}
+                    <div class="bg-white border border-slate-100 rounded-2xl p-5 text-center shadow-sm">
+                        <i class="fa-regular fa-calendar-xmark text-2xl text-slate-300 mb-2"></i>
+                        <p class="text-xs font-bold text-slate-600">مفيش حصص يوم ${esc(day)}</p>
+                        <p class="text-[11px] text-slate-400 mt-1">أيام المجموعات بتتظبط من تعديل المجموعة.</p>
+                    </div></div>`;
+            }
+            const rows = subs.map(sb => {
+                const first = sb.groups.slice().sort((x, y) => String(x.start || '99:99').localeCompare(String(y.start || '99:99')))[0];
+                return `<button onclick="homeOpenSubj('${esc(sb.key)}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl p-3.5 shadow-sm flex items-center gap-3">
+                    <span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style="background:${mixWhite(groupColor(first), 0.8)};color:${groupInk(first)}"><i class="fa-solid fa-book-open text-[13px]"></i></span>
+                    <span class="min-w-0 flex-1">
+                        <span class="block text-sm font-black text-slate-800 truncate">${esc(sb.name)}</span>
+                        <span class="block text-[11px] text-slate-500 mt-0.5">${sb.groups.length} مجموعة · ${esc(homeWhen(first))}</span>
+                    </span>
+                    <i class="fa-solid fa-chevron-left text-[11px] text-slate-300"></i>
+                </button>`;
+            }).join('');
+            return `<div class="space-y-3 pb-24">${head}<div class="space-y-2">${rows}</div></div>`;
+        }
+
+        // ---------- ٣) المادة: مجموعاتها اللي ليها حصة في اليوم ده ----------
+        function getSubjectGroupsHTML() {
+            const day = GH.day || todayDayName();
+            const subs = daySubjectsOf(dayGroupsOf(day));
+            const sb = subs.find(x => x.key === GH.subj) || subs[0] || null;
+            const head = `<div class="flex items-center gap-2">
+                <button onclick="switchTab('day')" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>${esc(day)}</button>
+            </div>
+            <div><h2 class="text-lg font-black text-slate-800">${esc(sb ? sb.name : 'مادة')}</h2>
+            <p class="text-xs text-slate-400">${sb ? sb.groups.length + ' مجموعة يوم ' + esc(day) : 'مفيش مجموعات'}</p></div>`;
+            if (!sb) return `<div class="space-y-3 pb-24">${head}</div>`;
+            const d = GH.date || dayDateISO(day);
+            const rows = sb.groups.map(g => {
+                const att = ghubAtt(g, d);
+                const done = att.saved > 0;
+                return `<div class="bg-white border border-slate-100 rounded-2xl p-2.5 shadow-sm">
+                    <button onclick="homeOpenGroup('${g.id}')" class="w-full text-right flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${groupColor(g)}"></span>
+                        <span class="min-w-0 flex-1">
+                            <span class="block text-sm font-black text-slate-800 truncate">${esc(g.name)}</span>
+                            <span class="block text-[11px] text-slate-500 mt-0.5">${esc(homeWhen(g))} · ${grpStu((g.students || []).length)}</span>
+                        </span>
+                        <span class="shrink-0 text-[10px] font-black ${done ? 'text-emerald-600' : 'text-slate-400'}">${done ? '✓ اتحفظ' : 'لسه'}</span>
+                        <i class="fa-solid fa-chevron-left text-[11px] text-slate-300"></i>
+                    </button>
                     <div class="flex gap-1.5 mt-2">
-                        <button onclick="sessOpen('${g.id}')" class="flex-1 bg-indigo-600 text-white py-2.5 rounded-xl text-[11px] font-black">${done ? 'افتح الحصة' : 'ابدأ الحصة'}</button>
-                        <button onclick="goGroupGrades('${g.id}')" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">درجات</button>
+                        <button onclick="sessOpen('${g.id}','${d}')" class="flex-1 bg-indigo-600 text-white py-2 rounded-xl text-[11px] font-black">${done ? 'افتح الحصة' : 'ابدأ الحصة'}</button>
+                        <button onclick="homeOpenGroup('${g.id}'); ghubTab('att')" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">تبويبات المجموعة</button>
                     </div>
                 </div>`;
+            }).join('');
+            return `<div class="space-y-3 pb-24">${head}<div class="space-y-2">${rows}</div></div>`;
+        }
+
+        // ---------- ٤) المجموعة: ٧ تبويبات ----------
+        function ghubAtt(g, date) {
+            const stus = g.students || [];
+            const rows = grpAttRows(g, date || ghubDate());
+            const isRoster = (a) => stus.some(st => (a.studentId != null && st.sid != null && String(a.studentId) === String(st.sid)) || nameKey(a.studentName) === nameKey(st.name));
+            const rr = rows.filter(isRoster);
+            return {
+                pr: rr.filter(a => a.status === 'حاضر').length,
+                lt: rr.filter(a => a.status === 'متأخر').length,
+                ab: rr.filter(a => a.status === 'غائب').length,
+                saved: rr.length,
+                rest: Math.max(0, stus.length - rr.length)
             };
+        }
+        function ghubPay(g) {
+            if (window.V2 && !V2.canFinance()) return null;
+            const ym = todayISO().slice(0, 7);
+            let n = 0, total = 0;
+            (g.students || []).forEach(st => {
+                const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
+                if (!stu) return;
+                try {
+                    const r = spInfo(stu, ym, g.id);
+                    if (r && r.due && r.due.remaining > 0) { n++; total += r.due.remaining; }
+                } catch (e) { }
+            });
+            return { n: n, total: Math.round(total * 100) / 100 };
+        }
+        function ghubPct(g) {
+            const ym = todayISO().slice(0, 7);
+            const rows = DB.get('attendance').filter(a => String(a.groupId) === String(g.id))
+                .filter(a => GH.pct === 'all' ? true : String(a.date || '').slice(0, 7) === ym);
+            const list = (g.students || []).map(st => {
+                const mine = rows.filter(a => (a.studentId != null && st.sid != null && String(a.studentId) === String(st.sid)) || nameKey(a.studentName) === nameKey(st.name));
+                const ok = mine.filter(a => a.status === 'حاضر' || a.status === 'متأخر').length;
+                return { st: st, n: mine.length, ok: ok, pct: mine.length ? Math.round(ok / mine.length * 100) : null };
+            });
+            const n = list.reduce((x, r) => x + r.n, 0), ok = list.reduce((x, r) => x + r.ok, 0);
+            return { list: list, pct: n ? Math.round(ok / n * 100) : null, n: n };
+        }
+        function ghubNoteSave() {
+            const ta = document.getElementById('ghub-note');
+            if (!ta) return;
+            const gs = gGroups();
+            const g = gs.find(x => String(x.id) === String(GH.gid));
+            if (!g) return;
+            const d = ghubDate();
+            let s = (g.sessions || []).find(x => String(x.date) === d);
+            if (!s) {
+                s = { id: uid(), date: d, maxT: groupMax(g, 't'), maxH: groupMax(g, 'h') };
+                g.sessions = g.sessions || [];
+                g.sessions.push(s);
+            }
+            s.note = ta.value.trim();
+            DB.set('gradegroups', gs);
+            showToast('اتحفظت ملاحظة الحصة');
+            renderContent();
+        }
+        function ghubNoteText(g, d) {
+            const s = (g.sessions || []).find(x => String(x.date) === String(d));
+            return s && s.note ? s.note : '';
+        }
 
-            const attnRow = (label, sub, fn, btn) => `<div class="flex items-center gap-2">
-                <div class="min-w-0 flex-1">
-                    <p class="text-[12px] font-black text-slate-800 truncate">${label}</p>
-                    <p class="text-[10px] font-bold text-slate-400 truncate">${sub}</p>
-                </div>
-                <button onclick="${fn}" class="shrink-0 text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-100 px-3 py-2 rounded-xl">${btn}</button>
-            </div>`;
+        function getGroupHubHTML() {
+            const g = groupById(GH.gid);
+            if (!g) return '<div class="p-6 text-center text-sm font-bold text-slate-500">المجموعة مش موجودة</div>';
+            const d = ghubDate();
+            const stus = g.students || [];
+            const tabs = GH_TABS.map(t => `<button onclick="ghubTab('${t[0]}')" class="shrink-0 px-3 py-2 rounded-xl text-[11px] font-black border ${GH.tab === t[0] ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">${t[1]}</button>`).join('');
 
-            const attn = [];
-            if (streaks.length) attn.push(attnRow('غياب متكرر', streaks.length + ' طالب غابوا ورا بعض', "switchTab('followup')", 'متابعة'));
-            if (dues.n) attn.push(attnRow('متأخرات الشهر', dues.n + ' طالب · ' + money(dues.total) + ' ج', "switchTab('sessionpay')", 'تحصيل'));
-
-            return `
-                <div class="space-y-3 pb-24">
-                    <button onclick="${firstLeft ? "sessOpen('" + firstLeft.id + "')" : "sessPickOpen()"}" class="w-full text-right bg-gradient-to-br from-indigo-600 to-violet-700 text-white rounded-2xl p-4 shadow-md shadow-indigo-200 flex items-center gap-3">
-                        <div class="min-w-0 flex-1">
-                            <p class="text-[11px] font-bold text-white/80">${esc(day)} · ${esc(fmtDate(d))}</p>
-                            <p class="text-lg font-black mt-0.5">${todays.length ? (leftN ? 'فاضل ' + leftN + ' حصة النهاردة' : 'حصص النهاردة خلصت ✓') : 'مفيش حصص النهاردة'}</p>
-                            <p class="text-[11px] text-white/85 mt-1">${firstLeft ? 'دوس تفتح: ' + esc(firstLeft.name) + ' · ' + esc(homeWhen(firstLeft)) : (todays.length ? 'اتحفظت ' + doneN + ' من ' + todays.length : 'افتح حصة من يوم تاني')}</p>
-                        </div>
-                        <i class="fa-solid fa-play text-sm shrink-0"></i>
-                    </button>
-
-                    ${todays.length ? `<div class="space-y-2">${todays.map(taskRow).join('')}</div>`
-                        : `<button onclick="sessPickOpen()" class="w-full bg-white border border-slate-200 rounded-2xl p-4 text-right shadow-sm">
-                            <p class="text-sm font-black text-slate-800">ابدأ حصة من يوم تاني</p>
-                            <p class="text-[11px] text-slate-500 mt-0.5">اختار المجموعة والتاريخ وسجّل حضور ودرجات</p></button>`}
-
-                    ${attn.length ? `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
-                        <p class="text-[10px] font-black text-slate-400 mb-2">محتاج انتباه</p>
-                        <div class="space-y-2">${attn.join('')}</div>
-                    </div>` : ''}
-
-                    <div class="grid grid-cols-4 gap-1.5">
-                        <button onclick="sessPickOpen()" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
-                            <i class="fa-solid fa-play text-indigo-600"></i><span class="text-[10px] font-black text-slate-700">حصة</span></button>
-                        <button onclick="switchTab('grades')" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
-                            <i class="fa-solid fa-pen-to-square text-emerald-600"></i><span class="text-[10px] font-black text-slate-700">درجات</span></button>
-                        <button onclick="switchTab('sessionpay')" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
-                            <i class="fa-solid fa-coins text-amber-600"></i><span class="text-[10px] font-black text-slate-700">دفع</span></button>
-                        <button onclick="switchTab('followup')" class="bg-white border border-slate-200 rounded-2xl py-3 flex flex-col items-center gap-1 shadow-sm">
-                            <i class="fa-solid fa-phone-volume text-rose-600"></i><span class="text-[10px] font-black text-slate-700">متابعة</span></button>
+            let panel = '';
+            if (GH.tab === 'students') {
+                panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <div class="flex items-center justify-between mb-2">
+                        <p class="text-[11px] font-black text-slate-500">${stus.length} طالب</p>
+                        <button onclick="openGroupRoster('${g.id}')" class="text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-100 px-3 py-1.5 rounded-xl">إضافة / حذف</button>
                     </div>
+                    <div class="space-y-1.5">${stus.map((st, i) => `<div class="flex items-center gap-2 bg-slate-50 rounded-xl px-2.5 py-2">
+                        <span class="w-5 text-center text-[10px] font-bold text-slate-400">${i + 1}</span>
+                        <span class="text-xs font-bold text-slate-800 truncate flex-1">${esc(st.name)}</span>
+                        ${st.sid != null ? `<button onclick="openStudent('${esc(String(st.sid))}')" class="text-[10px] font-black text-slate-500 bg-white border border-slate-200 px-2 py-1 rounded-lg">ملفه</button>` : ''}
+                    </div>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-3">مفيش طلاب</p>'}</div></div>`;
+            } else if (GH.tab === 'att') {
+                const a = ghubAtt(g, d);
+                panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <p class="text-[11px] font-black text-slate-500 mb-2">${esc(fmtDate(d))}</p>
+                    <div class="grid grid-cols-4 gap-1.5">
+                        <div class="bg-emerald-50 rounded-xl py-2 text-center"><p class="text-[9px] font-bold text-emerald-600">حاضر</p><p class="text-base font-black text-emerald-700">${a.pr}</p></div>
+                        <div class="bg-amber-50 rounded-xl py-2 text-center"><p class="text-[9px] font-bold text-amber-600">متأخر</p><p class="text-base font-black text-amber-700">${a.lt}</p></div>
+                        <div class="bg-rose-50 rounded-xl py-2 text-center"><p class="text-[9px] font-bold text-rose-600">غايب</p><p class="text-base font-black text-rose-700">${a.ab}</p></div>
+                        <div class="bg-slate-50 rounded-xl py-2 text-center"><p class="text-[9px] font-bold text-slate-500">لسه</p><p class="text-base font-black text-slate-700">${a.rest}</p></div>
+                    </div>
+                    <button onclick="sessOpen('${g.id}','${d}')" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">${a.saved ? 'افتح تسجيل الحضور' : 'سجّل حضور الحصة'}</button>
+                    <p class="text-[10px] text-slate-400 mt-2 leading-5">نفس شاشة الحصة: حضور + درجات + دفع + نقل طالب، وحفظ واحد.</p>
+                </div>`;
+            } else if (GH.tab === 'pay') {
+                const p = ghubPay(g);
+                panel = p ? `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <p class="text-[11px] font-black text-slate-500 mb-2">${esc(spYmLabel(todayISO().slice(0, 7)))}</p>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <div class="bg-amber-50 rounded-xl py-2.5 text-center"><p class="text-[9px] font-bold text-amber-600">طلاب عليهم متبقي</p><p class="text-lg font-black text-amber-700">${p.n}</p></div>
+                        <div class="bg-slate-50 rounded-xl py-2.5 text-center"><p class="text-[9px] font-bold text-slate-500">إجمالي المتبقي</p><p class="text-lg font-black text-slate-700">${money(p.total)} ج</p></div>
+                    </div>
+                    <button onclick="grpPayTab('${g.id}')" class="w-full mt-3 bg-emerald-600 text-white py-3 rounded-xl text-xs font-black">افتح شاشة الدفع</button>
+                </div>` : `<div class="bg-white border border-slate-100 rounded-2xl p-4 text-center shadow-sm"><p class="text-xs font-bold text-slate-600">الدفع مش متاح لحسابك</p></div>`;
+            } else if (GH.tab === 'notes') {
+                const note = ghubNoteText(g, d);
+                panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <p class="text-[11px] font-black text-slate-500 mb-2">ملاحظات حصة ${esc(fmtDate(d))}</p>
+                    <textarea id="ghub-note" rows="6" placeholder="مثال: اتأخرنا ١٠ دقايق، الدرس كان طويل، محتاجين نعيد الوحدة التالتة الأسبوع الجاي" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs leading-6 outline-none focus:border-indigo-400">${esc(note)}</textarea>
+                    <button onclick="ghubNoteSave()" class="w-full mt-2 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الملاحظة</button>
+                    <p class="text-[10px] text-slate-400 mt-2">الملاحظة بتتحفظ على حصة اليوم ده لوحدها.</p>
+                </div>`;
+            } else if (GH.tab === 'grades') {
+                const s = sessFindSession(g, d);
+                let nT = 0, nV = 0, nE = 0;
+                if (s) stus.forEach(st => {
+                    if (getCell(g, s, st, 't') !== '') nT++;
+                    if (getCell(g, s, st, 'v') !== '') nV++;
+                    if (getCell(g, s, st, 'm') !== '') nE++;
+                });
+                panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <p class="text-[11px] font-black text-slate-500 mb-2">${esc(fmtDate(d))}</p>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <div class="bg-emerald-50 rounded-xl py-2.5 text-center"><p class="text-[9px] font-bold text-emerald-600">تسميع</p><p class="text-lg font-black text-emerald-700">${nT}</p></div>
+                        <div class="bg-indigo-50 rounded-xl py-2.5 text-center"><p class="text-[9px] font-bold text-indigo-600">واجب</p><p class="text-lg font-black text-indigo-700">${nV}</p></div>
+                        <div class="bg-amber-50 rounded-xl py-2.5 text-center"><p class="text-[9px] font-bold text-amber-600">امتحان</p><p class="text-lg font-black text-amber-700">${nE}</p></div>
+                    </div>
+                    <button onclick="sessOpen('${g.id}','${d}')" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">سجّل الدرجات في الحصة</button>
+                    <button onclick="goGroupGrades('${g.id}')" class="w-full mt-1.5 bg-white border border-slate-200 text-slate-600 py-2.5 rounded-xl text-[11px] font-bold">افتح شاشة الدرجات (كل الحصص)</button>
+                </div>`;
+            } else if (GH.tab === 'rank') {
+                panel = ptsSectionHTML(g);
+            } else if (GH.tab === 'pct') {
+                const pc = ghubPct(g);
+                panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <div class="flex items-center justify-between mb-2">
+                        <p class="text-[11px] font-black text-slate-500">نسبة الحضور</p>
+                        <p class="text-lg font-black text-emerald-700">${pc.pct == null ? '—' : pc.pct + '%'}</p>
+                    </div>
+                    <div class="flex gap-1.5 mb-2">
+                        <button onclick="ghubPctSet('month')" class="flex-1 py-1.5 rounded-xl text-[11px] font-black border ${GH.pct === 'month' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">${esc(spYmLabel(todayISO().slice(0, 7)))}</button>
+                        <button onclick="ghubPctSet('all')" class="flex-1 py-1.5 rounded-xl text-[11px] font-black border ${GH.pct === 'all' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">كل الحضور</button>
+                    </div>
+                    <div class="space-y-1.5">${pc.list.map(r => `<div class="flex items-center gap-2 bg-slate-50 rounded-xl px-2.5 py-2">
+                        <span class="text-xs font-bold text-slate-800 truncate flex-1">${esc(r.st.name)}</span>
+                        <span class="text-[10px] font-bold text-slate-400 shrink-0">${r.ok}/${r.n}</span>
+                        <span class="text-[11px] font-black shrink-0 ${r.pct == null ? 'text-slate-300' : r.pct >= 80 ? 'text-emerald-700' : r.pct >= 50 ? 'text-amber-600' : 'text-rose-600'}">${r.pct == null ? '—' : r.pct + '%'}</span>
+                    </div>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-3">مفيش حضور متسجل</p>'}</div>
+                    <p class="text-[10px] text-slate-400 mt-2">الحاضر والمتأخر بيتحسبوا حضور · ${GH.pct === 'all' ? 'من كل الأيام المسجلة' : 'من ' + esc(spYmLabel(todayISO().slice(0, 7)))}.</p>
+                </div>`;
+            }
 
-                    <button onclick="switchTab('students'); openAddStudentModal();" class="w-full bg-white border border-slate-200 rounded-2xl p-3 shadow-sm flex items-center gap-2 text-right">
-                        <span class="w-8 h-8 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center"><i class="fa-solid fa-user-plus text-[12px]"></i></span>
-                        <span class="text-[11px] font-black text-slate-700">إضافة طالب</span>
-                        <i class="fa-solid fa-chevron-left text-slate-300 text-[10px] mr-auto"></i>
-                    </button>
+            return `<div class="space-y-3 pb-24">
+                <div class="flex items-center gap-2">
+                    <button onclick="switchTab('subject')" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>رجوع</button>
+                    <span class="text-[10px] font-bold text-slate-400">${esc(GH.day || '')}</span>
+                    <input type="date" id="ghub-date" value="${esc(d)}" onchange="ghubSetDate(this.value)" class="mr-auto bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
                 </div>
-            `;
+                <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${groupColor(g)}"></span>
+                    <div class="min-w-0 flex-1">
+                        <p class="text-sm font-black text-slate-800 truncate">${esc(g.name)}</p>
+                        <p class="text-[11px] text-slate-500 mt-0.5">${esc(homeWhen(g))} · ${grpStu(stus.length)}${g.subject ? ' · ' + esc(g.subject) : ''}</p>
+                    </div>
+                </div>
+                <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">${tabs}</div>
+                ${panel}
+            </div>`;
         }
 
         // --- 2. Students View ---
@@ -2854,7 +3102,7 @@
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">التاريخ</label>
-                        <input type="date" id="att-date" value="${new Date().toISOString().split('T')[0]}" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs outline-none focus:border-indigo-500">
+                        <input type="date" id="att-date" value="${todayISO()}" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs outline-none focus:border-indigo-500">
                     </div>
                     <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl text-xs mt-2 shadow-lg shadow-indigo-200">حفظ السجل</button>
                 </form>
@@ -5027,7 +5275,7 @@
         function getTodaySessionsHTML() {
             const list = todayGroups();
             const day = todayDayName();
-            const today = new Date().toISOString().split('T')[0];
+            const today = todayISO();
             const att = attAll();
             return `<div>
                 <div class="flex justify-between items-center mb-3">
@@ -6224,7 +6472,14 @@
             localStorage.setItem('center_' + k, JSON.stringify(v));
         };
         const uid = () => Date.now() + Math.floor(Math.random() * 1000);
-        const todayISO = () => new Date().toISOString().split('T')[0];
+        // تاريخ اليوم بتوقيت الجهاز (مصر) — قبل كده كان UTC، فبعد نص الليل كان
+        // بيرجع يوم لورا والحصة/الدفعة تتسجل على تاريخ فات.
+        const todayISO = () => {
+            const n = new Date();
+            const mm = String(n.getMonth() + 1).padStart(2, '0');
+            const dd = String(n.getDate()).padStart(2, '0');
+            return n.getFullYear() + '-' + mm + '-' + dd;
+        };
         const fmtDate = (iso) => { const p = String(iso).split('-'); return p.length === 3 ? (+p[2]) + '/' + (+p[1]) : esc(iso); };
         const MARKS = { X: 'X', ABS: '—', OTHER: '⟵' };
 
@@ -7916,7 +8171,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-107"></script>
-    <script src="qbank.js?v=20261222v2-107"></script>
+    <script src="v2boot.js?v=20261222v2-110"></script>
+    <script src="qbank.js?v=20261222v2-110"></script>
 </body>
 </html>
