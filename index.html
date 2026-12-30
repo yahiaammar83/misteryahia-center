@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-129 -->
+    <!-- build-stamp: 20261222v2-131 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -72,24 +72,20 @@
         </main>
 
         <!-- Bottom Navigation Bar (App Style) -->
-        <nav id="tabbar" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-100 px-1 pt-2 flex justify-around items-center shadow-[0_-4px_16px_rgba(15,23,42,0.08)] z-40" style="padding-bottom:max(0.5rem, env(safe-area-inset-bottom));">
-            <button onclick="switchTab('dashboard')" id="nav-dashboard" class="flex flex-col items-center text-slate-400 transition-all duration-200">
+        <nav id="tabbar" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-100 px-3 pt-2 flex items-stretch justify-between shadow-[0_-4px_16px_rgba(15,23,42,0.08)] z-40" style="padding-bottom:max(0.5rem, env(safe-area-inset-bottom));">
+            <button onclick="switchTab('dashboard')" id="nav-dashboard" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
                 <i class="fa-solid fa-house text-base mb-1"></i>
                 <span class="text-[11px] font-bold">الرئيسية</span>
             </button>
-            <button onclick="switchTab('attendance')" id="nav-attendance" class="flex flex-col items-center text-slate-400 transition-all duration-200">
-                <i class="fa-solid fa-clipboard-user text-base mb-1"></i>
-                <span class="text-[11px] font-bold">الحضور</span>
-            </button>
-            <button onclick="switchTab('grades')" id="nav-grades" class="flex flex-col items-center text-slate-400 transition-all duration-200">
+            <button onclick="switchTab('grades')" id="nav-grades" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
                 <i class="fa-solid fa-star-half-stroke text-base mb-1"></i>
                 <span class="text-[11px] font-bold">الدرجات</span>
             </button>
-            <button onclick="switchTab('sessionpay')" id="nav-sessionpay" class="flex flex-col items-center text-slate-400 transition-all duration-200">
+            <button onclick="switchTab('sessionpay')" id="nav-sessionpay" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
                 <i class="fa-solid fa-coins text-base mb-1"></i>
                 <span class="text-[11px] font-bold">دفع الحصص</span>
             </button>
-            <button onclick="switchTab('more')" id="nav-more" class="flex flex-col items-center text-slate-400 transition-all duration-200">
+            <button onclick="switchTab('more')" id="nav-more" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
                 <i class="fa-solid fa-bars text-base mb-1"></i>
                 <span class="text-[11px] font-bold">المزيد</span>
             </button>
@@ -134,7 +130,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-129"></script>
+    <script src="v2core.js?v=20261222v2-131"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -234,9 +230,9 @@
         // --- Navigation Switcher ---
         // الشريط السفلي فيه 5 بس: الطلاب، الحضور، الدرجات، المالية، المزيد.
         // أي شاشة تانية بتتفتح من «المزيد» وبتخلي زرار «المزيد» هو المفعّل.
-        const NAV_BAR = ['dashboard', 'attendance', 'grades', 'sessionpay'];
-        const NAV_ON = 'flex flex-col items-center text-indigo-600 transition-all duration-200 transform scale-105';
-        const NAV_OFF = 'flex flex-col items-center text-slate-400 transition-all duration-200';
+        const NAV_BAR = ['dashboard', 'grades', 'sessionpay'];
+        const NAV_ON = 'flex-1 flex flex-col items-center text-indigo-600 transition-all duration-200 transform scale-105';
+        const NAV_OFF = 'flex-1 flex flex-col items-center text-slate-400 transition-all duration-200';
 
         function syncNav(tab) {
             NAV_BAR.forEach(t => {
@@ -383,10 +379,11 @@
             return `<div class="space-y-3 pb-4">
                 <div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
                     <h2 class="text-lg font-black text-slate-800">المزيد</h2>
-                    <p class="text-[11px] text-slate-400 mt-1 leading-5">كل الشاشات التانية في مكان واحد. الشريط تحت فيه المجموعات والحضور والدرجات ودفع الحصص.</p>
+                    <p class="text-[11px] text-slate-400 mt-1 leading-5">كل الشاشات التانية في مكان واحد. الشريط تحت فيه الرئيسية والدرجات ودفع الحصص، وتسجيل الحضور بتوصله من الرئيسية أو من جوه المجموعة.</p>
                 </div>
 
                 <div class="space-y-2">
+                    ${card('attendance', 'fa-clipboard-user', 'bg-teal-50 text-teal-600', 'الحضور', 'قايمة المجموعات وسجل الحضور')}
                     ${card('groups', 'fa-layer-group', 'bg-violet-50 text-violet-600', 'مجموعات', 'المجموعات وحصصها وطلابها')}
                     ${V2.canFinance() ? card('finances', 'fa-wallet', 'bg-emerald-50 text-emerald-600', 'المالية', 'الإيرادات والمصروفات والأرباح') : ''}
                     ${card('questions', 'fa-database', 'bg-indigo-50 text-indigo-600', 'بنك الأسئلة', 'أسئلة الامتحانات وتوليد النماذج')}
@@ -9164,7 +9161,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-129"></script>
-    <script src="qbank.js?v=20261222v2-129"></script>
+    <script src="v2boot.js?v=20261222v2-131"></script>
+    <script src="qbank.js?v=20261222v2-131"></script>
 </body>
 </html>
