@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-159 -->
+    <!-- build-stamp: 20261222v2-161 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-159"></script>
+    <script src="v2core.js?v=20261222v2-161"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1288,6 +1288,10 @@
             const err = (window.V2 && V2.lastError) ? String(V2.lastError) : '';
             const net = (window.V2 && V2.net) ? String(V2.net) : '';
             const when = AUTOSAVE.lastAt ? attClock(AUTOSAVE.lastAt) : '—';
+            const allRows = DB.get('attendance');
+            const tISO = todayISO();
+            const inDevice = allRows.length;
+            const todayRows = allRows.filter(a => String(a.date) === tISO).length;
             const rows = AUTOSAVE.lastRows ? AUTOSAVE.lastRows + ' صف' : '—';
             const netTxt = net === 'error' ? 'فيه مشكلة' : net === 'offline' ? 'مفيش نت' : 'متصل';
             const okCls = (!pending && !err) ? 'text-emerald-700' : 'text-amber-700';
@@ -1299,8 +1303,20 @@
                     <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">صفوف آخر حفظ</p><p class="text-xs font-black text-slate-700 mt-0.5">${esc(rows)}</p></div>
                     <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">مستني المزامنة</p><p class="text-xs font-black ${pending ? 'text-amber-700' : 'text-slate-700'} mt-0.5">${pending ? pending + ' تغيير' : 'مفيش'}</p></div>
                     <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">الاتصال</p><p class="text-xs font-black ${net === 'error' || net === 'offline' ? 'text-rose-600' : 'text-emerald-700'} mt-0.5">${esc(netTxt)}</p></div>
+                    <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">صفوف الحضور على الجهاز</p><p class="text-xs font-black text-slate-700 mt-0.5">${inDevice}</p></div>
+                    <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">منهم النهاردة</p><p class="text-xs font-black text-slate-700 mt-0.5">${todayRows}</p></div>
                 </div>
                 ${err ? `<p class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 mt-2 leading-5">آخر خطأ: ${esc(err)}</p>` : ''}
+                ${(() => {
+                    const log = attLogAll();
+                    if (!log.length) return '<p class="text-[11px] text-slate-400 mt-3">مفيش عمليات حفظ متسجلة على الجهاز ده لسه.</p>';
+                    return `<p class="text-[10px] font-black text-slate-500 mt-3 mb-1">آخر ${log.length} عملية حفظ</p>
+                    <div class="space-y-1">${log.map(x => `<div class="flex items-center gap-1.5 bg-slate-50 rounded-lg px-2 py-1.5">
+                        <span class="text-[10px] font-black ${x.ok ? 'text-emerald-700' : 'text-rose-700'}">${x.ok ? '✓' : '✕'}</span>
+                        <span class="flex-1 text-[10px] font-bold text-slate-700 truncate">${esc(x.gname || '')} · ${esc(fmtDate(x.date || ''))} · ${x.rows} صف</span>
+                        <span class="text-[9.5px] text-slate-400 shrink-0">${esc(attClock(x.at))}${x.how ? ' · ' + esc(x.how) : ''}</span>
+                    </div>`).join('')}</div>`;
+                })()}
                 <button onclick="attDiagFlush()" class="w-full mt-3 bg-slate-800 text-white py-2.5 rounded-xl text-xs font-bold">جرّب المزامنة دلوقتي</button>
             </div>`;
         }
@@ -1378,6 +1394,9 @@
             });
             DB.set('attendance', keep);
             ensureSessFor(g.id, d);
+            const wrote1 = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
+            attPerKeySet(g.id, d, wrote1);
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: 1, ok: true, how: 'تلقائي: ' + st.name });
             if (typeof dropAttIndex === 'function') { try { dropAttIndex(); } catch (e) { } }
             attDiagSave(1);
             AUTOSAVE.state[eid] = { s: 'saving', at: Date.now() };
@@ -1471,7 +1490,7 @@
         // الحفظ: نفس شكل صف الحضور بالظبط، وبيستبدل صفوف طلاب القايمة بس
         function ghubAttSave() {
             const g = groupById(GH.gid);
-            if (!g) return;
+            if (!g) { showToast('مش لاقي المجموعة — ارجع وافتحها تاني', 'error'); return; }
             const d = ghubDate();
             const all = DB.get('attendance');
             const out = all.filter(a => {
@@ -1496,13 +1515,49 @@
             });
             DB.set('attendance', out);
             ensureSessFor(g.id, d);
-            attDiagSave(n);
+            const wrote = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
+            attDiagSave(wrote);
+            attPerKeySet(g.id, d, wrote);
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: wrote, ok: wrote > 0, how: 'زرار الحفظ' });
             GHA.dirty = false;
             try { dropAttIndex(); } catch (e) { }
-            showToast('اتحفظ حضور ' + n + ' طالب');
+            showToast(wrote ? ('✓ اتحفظ ' + wrote + ' طالب · ' + attClock(Date.now())) : 'مفيش صفوف اتكتبت — حاول تاني', wrote ? 'success' : 'error');
             renderContent();
         }
-
+        // آخر حفظ ظاهر على الشاشة نفسها (مش توست بيطير)
+        // ===== سجل الحفظ: لكل مجموعة+تاريخ، وآخر ١٠ عمليات =====
+        function attKeyOf(gid, d) { return String(gid) + '|' + String(d); }
+        function attLogAll() {
+            try { const o = JSON.parse(localStorage.getItem('center_attlog') || '[]'); return Array.isArray(o) ? o : []; } catch (e) { return []; }
+        }
+        function attLogPush(rec) {
+            const arr = attLogAll();
+            arr.unshift(rec);
+            try { localStorage.setItem('center_attlog', JSON.stringify(arr.slice(0, 10))); } catch (e) { }
+        }
+        function attPerKey() {
+            try { const o = JSON.parse(localStorage.getItem('center_attkey') || '{}'); return (o && typeof o === 'object') ? o : {}; } catch (e) { return {}; }
+        }
+        function attPerKeySet(gid, d, rows) {
+            const o = attPerKey();
+            o[attKeyOf(gid, d)] = { at: Date.now(), rows: Number(rows) || 0 };
+            try { localStorage.setItem('center_attkey', JSON.stringify(o)); } catch (e) { }
+        }
+        function attPerKeyGet(gid, d) {
+            const o = attPerKey();
+            return o[attKeyOf(gid, d)] || null;
+        }
+        // السطر الأخضر: كل أرقامه عن نفس المجموعة ونفس تاريخ الشاشة
+        function ghubLastSaveHTML() {
+            const g = groupById(GH.gid);
+            if (!g) return '';
+            const d = ghubDate();
+            const rec = attPerKeyGet(g.id, d);
+            const now = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
+            const ok = now > 0;
+            const at = rec ? attClock(rec.at) : '';
+            return `<p class="text-[10.5px] font-bold ${ok ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-slate-600 bg-slate-50 border-slate-200'} border rounded-xl px-3 py-2 mt-2">${ok ? '✓ ' : ''}حفظ المجموعة دي على ${esc(fmtDate(d))}: <b>${now} صف</b>${at ? ' · آخر مرة ' + esc(at) : ''}${rec && rec.rows !== now ? ' · آخر حفظ كتب ' + rec.rows : ''}</p>`;
+        }
         // ===== تبويب الدرجات: الاسم + تسميع + واجب، والامتحانات لوحدها =====
         const GHG = { key: null, t: {}, v: {} };
         function ghubGradesInit(g, d) {
@@ -1891,6 +1946,7 @@
                     <div id="gha-counts">${ghubAttCountsHTML()}</div>
                     <div id="gha-list" class="space-y-1.5 mt-2">${ghubAttListHTML(g, stus)}</div>
                     <div id="gha-dirty">${ghubDirtyHTML()}</div>
+                    ${ghubLastSaveHTML()}
                     <button onclick="ghubAttSave()" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الحضور</button>
                 </div>`;
             } else if (GH.tab === 'pay') {
@@ -10110,7 +10166,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-159"></script>
-    <script src="qbank.js?v=20261222v2-159"></script>
+    <script src="v2boot.js?v=20261222v2-161"></script>
+    <script src="qbank.js?v=20261222v2-161"></script>
 </body>
 </html>
