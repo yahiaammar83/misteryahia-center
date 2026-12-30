@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-153 -->
+    <!-- build-stamp: 20261222v2-159 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-153"></script>
+    <script src="v2core.js?v=20261222v2-159"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -424,6 +424,9 @@
                 case 'session':
                     main.innerHTML = getSessionHTML();
                     break;
+                case 'missing':
+                    main.innerHTML = getMissingHTML();
+                    break;
                 case 'students':
                     main.innerHTML = getStudentsHTML();
                     break;
@@ -618,6 +621,95 @@
                 </div>`);
         }
         function doLogout() { closeModal(); try { V2.logout(); } catch (e) { } }
+        // رقم النسخة الظاهر على الشاشة (بيتاخد من بصمة البناء نفسها)
+        function appStamp() {
+            try {
+                const m = String(document.documentElement.innerHTML).match(/build-stamp: ([0-9A-Za-z.\-]+)/);
+                if (m && m[1]) return m[1].replace(/^.*?(v2-\d+)$/, '$1');
+            } catch (e) { }
+            return '';
+        }
+        // ===== الحصص الناقصة =====
+        // كل يوم ليه حضور ناقص في كل المجموعات: يا إما حصة متسجلة من غير حضور،
+        // يا إما يوم متوقع من جدول المجموعة ومفيش له حصة ولا حضور.
+        function missDatesOf(g) {
+            const t = todayISO();
+            const set = {};
+            ((g.sessions || [])).forEach(x => { const d = String(x.date || ''); if (d.length === 10 && d <= t) set[d] = 1; });
+            DB.get('attendance').forEach(a => {
+                const d = String(a.date || '');
+                if (String(a.groupId || '') === String(g.id) && d.length === 10 && d <= t) set[d] = 1;
+            });
+            const known = Object.keys(set).sort();
+            const floor = known.length ? known[0] : '';
+            const days = (g.days || []).map(String);
+            if (days.length) {
+                for (let i = 0; i < 70; i++) {
+                    const d = new Date(); d.setDate(d.getDate() - i);
+                    const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+                    if (iso > t) continue;
+                    if (floor && iso < floor) continue;          // قبل أول حصة للمجموعة مش ناقص
+                    if (days.indexOf(grpSessDay(iso)) === -1) continue;
+                    set[iso] = 1;
+                }
+            }
+            return Object.keys(set).sort();
+        }
+        function missList() {
+            const out = [];
+            gGroups().forEach(g => {
+                const n = (g.students || []).length;
+                if (!n) return;
+                const sess = {};
+                ((g.sessions || [])).forEach(x => { const d = String(x.date || ''); if (d.length === 10) sess[d] = 1; });
+                const rows = DB.get('attendance');
+                missDatesOf(g).forEach(d => {
+                    const has = rows.some(a => String(a.groupId || '') === String(g.id) && String(a.date) === d);
+                    if (has) return;
+                    out.push({ gid: g.id, gname: g.name, date: d, n: n, noSess: !sess[d] });
+                });
+            });
+            out.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.gname).localeCompare(String(b.gname), 'ar'));
+            return out;
+        }
+        function missCount() { try { return missList().length; } catch (e) { return 0; } }
+        function missOpen(gid, date) {
+            GH.gid = String(gid); GH.tab = 'att'; GH.date = String(date); GH.attFilter = null;
+            navPush();
+            switchTab('ghub');
+        }
+        // الحفظ بينشئ الحصة لو مش موجودة — عشان أي يوم يتسجل يظهر في سجل الحصص
+        function ensureSessFor(gid, d) {
+            const gs = gGroups();
+            const g = gs.find(x => String(x.id) === String(gid));
+            if (!g || !d) return;
+            g.sessions = g.sessions || [];
+            if (g.sessions.some(x => String(x.date) === String(d))) return;
+            g.sessions.push({ id: uid(), date: String(d), auto: true });
+            lsSet('gradegroups', gs);
+        }
+        function getMissingHTML() {
+            const list = missList();
+            const head = `<div class="flex items-center gap-2 mb-1">
+                <button onclick="appBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>المزيد</button>
+            </div>
+            <div><h2 class="text-lg font-black text-slate-800">الحصص الناقصة</h2>
+            <p class="text-xs text-slate-400">${list.length ? list.length + ' حصة محتاجة حضور — الأقدم الأول' : 'مفيش حاجة ناقصة'}</p></div>`;
+            if (!list.length) return `<div class="space-y-3 pb-24">${head}
+                <div class="bg-white border border-slate-100 rounded-2xl p-6 text-center shadow-sm">
+                    <i class="fa-solid fa-circle-check text-2xl text-emerald-500 mb-2"></i>
+                    <p class="text-xs font-bold text-slate-600">كل الحصص مسجلة حضورها</p>
+                </div></div>`;
+            const rows = list.map(x => `<button onclick="missOpen('${esc(String(x.gid))}','${esc(x.date)}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl px-4 py-3 shadow-sm flex items-center gap-2">
+                <span class="min-w-0 flex-1">
+                    <span class="block text-sm font-black text-slate-800 truncate">${esc(x.gname)}</span>
+                    <span class="block text-[11px] text-slate-500 mt-0.5">${esc(grpSessDay(x.date))} · ${esc(fmtDate(x.date))} · ${x.n} طالب</span>
+                </span>
+                <span class="shrink-0 text-[10px] font-black px-2 py-1 rounded-lg ${x.noSess ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">${x.noSess ? 'حصة مش متسجلة' : 'حضور ناقص'}</span>
+                <i class="fa-solid fa-chevron-left text-slate-300 text-[10px]"></i>
+            </button>`).join('');
+            return `<div class="space-y-3 pb-24">${head}<div class="space-y-2">${rows}</div></div>`;
+        }
         function getMoreHTML() {
             const students = activeStudents();
             const teachers = DB.get('teachers');
@@ -631,7 +723,7 @@
             const card = (tab, icon, color, title, sub) => cardRow(`switchTab('${tab}')`, icon, color, title, sub);
             return `<div class="space-y-3 pb-4">
                 <div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
-                    <h2 class="text-lg font-black text-slate-800">المزيد</h2>
+                    <h2 class="text-lg font-black text-slate-800">المزيد <span class="text-[10px] font-bold text-slate-400">${esc(appStamp())}</span></h2>
                     <p class="text-[11px] text-slate-400 mt-1 leading-5">كل الشاشات التانية في مكان واحد. الشريط تحت فيه الرئيسية ومجموعاتي والدرجات ودفع الحصص، وتسجيل الحضور بتوصله من الرئيسية أو من جوه المجموعة، وتقرير الشهر ورسالة ولي الأمر من ملف الطالب.</p>
                 </div>
 
@@ -643,8 +735,11 @@
                     ${((window.V2 && V2.canManageStaff && V2.canManageStaff())) ? card('staff', 'fa-users', 'bg-slate-100 text-slate-700', 'الفريق', 'حسابات المساعدين وصلاحياتهم') : ''}
                     ${((window.V2 && V2.canFinance && V2.canFinance())) ? card('finances', 'fa-wallet', 'bg-emerald-50 text-emerald-600', 'المالية', 'الإيرادات والمصروفات والأرباح') : ''}
                     ${((window.V2 && V2.isTeacher && V2.isTeacher()) || (window.V2 && V2.canFinance && V2.canFinance())) ? card('myshare', 'fa-hand-holding-dollar', 'bg-emerald-50 text-emerald-600', 'نصيبي', 'تحصيل المجموعات ونصيب المعلم والسنتر') : ''}
+                    ${(() => { const n = missCount(); return cardRow("switchTab('missing')", 'fa-triangle-exclamation', n ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600', 'الحصص الناقصة', n ? n + ' حصة محتاجة حضور' : 'كله متسجل'); })()}
                     ${cardRow('logoutNow()', 'fa-right-from-bracket', 'bg-rose-50 text-rose-600', 'خروج', 'تسجيل الخروج من الحساب')}
                 </div>
+
+                ${attDiagHTML()}
 
                 <div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
                 <div class="grid grid-cols-2 gap-2 mt-3">
@@ -748,6 +843,28 @@
         }
         // تاريخ شاشة اليوم: تاريخ التنقل لو بيخص نفس اليوم، وإلا يوم الشاشة نفسه.
         // (تاريخ قديم سايب من شاشة تانية كان بيخلي البادج يقول «لسه» وهو متحفظ)
+        // آخر تاريخ اتسجل فيه حضور للمجموعة (مش تاريخ الأسبوع الحالي)
+        // البادج كان بيسأل «هل يوم <السبت> في الأسبوع ده متحفظ؟» — فلو سجل حصة
+        // يوم تاني (29/12 مثلاً) كان بيفضل «لسه» وهو متحفظ.
+        // آخر حصة للمجموعة — من نفس مصدر شاشة «سجل الحصص» بالظبط:
+        // حصص المجموعة (g.sessions) + أي تاريخ ليه صفوف حضور. الأحدث اللي عدّى النهاردة.
+        function grpLastDate(g) {
+            if (!g) return '';
+            const set = {};
+            ((g.sessions || [])).forEach(x => { const d = String(x.date || ''); if (d.length === 10) set[d] = 1; });
+            DB.get('attendance').forEach(a => {
+                const d = String(a.date || '');
+                if (String(a.groupId || '') === String(g.id) && d.length === 10) set[d] = 1;
+            });
+            const t = todayISO();
+            const ds = Object.keys(set).filter(d => d <= t).sort();
+            return ds.length ? ds[ds.length - 1] : '';
+        }
+        // هل اليوم ده فيه صفوف حضور فعلًا (مش بس حصة متسجلة)؟
+        function dayHasAttRows(g, d) {
+            if (!g || !d) return false;
+            return DB.get('attendance').some(a => String(a.groupId || '') === String(g.id) && String(a.date) === String(d));
+        }
         function dayScreenDate(day) {
             const d = GH.date ? String(GH.date) : '';
             if (d.length === 10) {
@@ -901,7 +1018,13 @@
                     <i class="fa-solid fa-chevron-left text-xs ${on ? 'text-white/70' : 'text-slate-300'}"></i>
                 </button>`;
             }).join('');
+            const missN = missCount();
             return `<div class="flex-1 flex flex-col min-h-0">
+                ${missN ? `<button onclick="switchTab('missing')" class="w-full text-right rounded-2xl px-4 py-2.5 mb-2 border flex items-center gap-2" style="background:#fffbeb;border-color:#fde68a">
+                    <i class="fa-solid fa-triangle-exclamation text-amber-500"></i>
+                    <span class="flex-1 text-[12px] font-black text-amber-800">فيه ${missN} حصة محتاجة حضور — اضغط تشوفها</span>
+                    <i class="fa-solid fa-chevron-left text-amber-400 text-[10px]"></i>
+                </button>` : ''}
                 <div class="mb-2">
                     <h2 class="text-lg font-black text-slate-800">أيام الأسبوع</h2>
                     <p class="text-xs text-slate-400">${esc(today)} · ${esc(fmtDate(dayDateISO(today)))} · دوس على اليوم تشوف مواده</p>
@@ -955,17 +1078,20 @@
             <div><h2 class="text-lg font-black text-slate-800">${esc(sb ? sb.name : 'مادة')}</h2>
             <p class="text-xs text-slate-400">${sb ? sb.groups.length + ' مجموعة يوم ' + esc(day) : 'مفيش مجموعات'}</p></div>`;
             if (!sb) return `<div class="space-y-3 pb-24">${head}</div>`;
-            const d = dayScreenDate(day); // بادج «اتحفظ/لسه» بيقرأ يوم الشاشة نفسه مش تاريخ قديم سايب
+            const d = dayScreenDate(day);
             const rows = sb.groups.map(g => {
                 const att = ghubAtt(g, d);
-                const done = att.saved > 0;
+                const last = grpLastDate(g);            // آخر حصة من نفس مصدر «سجل الحصص»
+                const done = !!last;
+                const savedRow = last ? dayHasAttRows(g, last) : false;
+                const doneTxt = !done ? 'لسه' : (last === d ? '✓ اتحفظ' : (savedRow ? '✓ اتحفظ ' + fmtDate(last) : '• حصة ' + fmtDate(last)));
                 return `<button onclick="homeOpenGroup('${g.id}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl px-4 py-4 shadow-sm flex items-center gap-2">
                     <span class="w-3 h-3 rounded-full shrink-0" style="background:${groupColor(g)}"></span>
                     <span class="min-w-0 flex-1">
                         <span class="block text-base font-black text-slate-800 truncate">${esc(g.name)}</span>
                         <span class="block text-xs text-slate-500 mt-1">${esc(homeWhen(g))} · ${grpStu((g.students || []).length)}</span>
                     </span>
-                    <span class="shrink-0 text-[11px] font-black ${done ? 'text-emerald-600' : 'text-slate-400'}">${done ? '✓ اتحفظ' : 'لسه'}</span>
+                    <span class="shrink-0 text-[11px] font-black ${done ? 'text-emerald-600' : 'text-slate-400'}">${esc(doneTxt)}</span>
                     <i class="fa-solid fa-chevron-left text-xs text-slate-300"></i>
                 </button>`;
             }).join('');
@@ -1137,16 +1263,136 @@
                 + one('غائب', 'bg-rose-600 text-white border-rose-600');
         }
         function ghubSetAtt(eid, v) {
-            if (GHA.att[eid] !== v) GHA.dirty = true;
+            const changed = GHA.att[eid] !== v;
             GHA.att[eid] = v;
+            if (changed) GHA.dirty = true;
             const dw = document.getElementById('gha-dirty');
             if (dw) dw.innerHTML = ghubDirtyHTML();
             // الفلتر مفتوح والطالب بقى مش مطابق: يختفي من القايمة (من غير أي تغيير في حالته)
-            if (GH.attFilter && GH.attFilter !== v) { ghubAttRefresh(); return; }
+            if (GH.attFilter && GH.attFilter !== v) { ghubAttRefresh(); if (changed) ghubAutoSave(eid); return; }
             const row = document.getElementById('gha-' + eid);
             if (row) row.innerHTML = ghubChips(eid);
             const c = document.getElementById('gha-counts');
             if (c) c.innerHTML = ghubAttCountsHTML();
+            // الحفظ أول بأول: كل دوسة بتتحفظ لوحدها على طول
+            if (changed) ghubAutoSave(eid);
+        }
+
+        // ===== الحفظ الفوري لكل طالب =====
+        // كل تغيير في حالة طالب بيتحفظ لوحده على نفس تاريخ الشاشة، وبيستبدل صفوف
+        // طلاب القايمة في اليوم ده بس — أي يوم تاني ما بيتلمسش.
+        const AUTOSAVE = { timers: {}, state: {}, lastAt: 0, lastRows: 0, lastErr: '' };
+        function attDiagHTML() {
+            if (!AUTOSAVE.loaded) { AUTOSAVE.loaded = true; attDiagLoad(); }
+            const pending = (window.V2 && typeof V2.pending === 'number') ? V2.pending : 0;
+            const err = (window.V2 && V2.lastError) ? String(V2.lastError) : '';
+            const net = (window.V2 && V2.net) ? String(V2.net) : '';
+            const when = AUTOSAVE.lastAt ? attClock(AUTOSAVE.lastAt) : '—';
+            const rows = AUTOSAVE.lastRows ? AUTOSAVE.lastRows + ' صف' : '—';
+            const netTxt = net === 'error' ? 'فيه مشكلة' : net === 'offline' ? 'مفيش نت' : 'متصل';
+            const okCls = (!pending && !err) ? 'text-emerald-700' : 'text-amber-700';
+            return `<div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
+                <h4 class="text-sm font-black text-slate-800">حالة حفظ الحضور</h4>
+                <p class="text-[11px] text-slate-400 mt-1 leading-5">كل دوسة على حاضر/متأخر/غائب بتتحفظ لوحدها على تاريخ الشاشة اللي هو واقف عليها.</p>
+                <div class="grid grid-cols-2 gap-2 mt-3">
+                    <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">آخر حفظ نجح</p><p class="text-xs font-black ${okCls} mt-0.5">${esc(when)}</p></div>
+                    <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">صفوف آخر حفظ</p><p class="text-xs font-black text-slate-700 mt-0.5">${esc(rows)}</p></div>
+                    <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">مستني المزامنة</p><p class="text-xs font-black ${pending ? 'text-amber-700' : 'text-slate-700'} mt-0.5">${pending ? pending + ' تغيير' : 'مفيش'}</p></div>
+                    <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">الاتصال</p><p class="text-xs font-black ${net === 'error' || net === 'offline' ? 'text-rose-600' : 'text-emerald-700'} mt-0.5">${esc(netTxt)}</p></div>
+                </div>
+                ${err ? `<p class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 mt-2 leading-5">آخر خطأ: ${esc(err)}</p>` : ''}
+                <button onclick="attDiagFlush()" class="w-full mt-3 bg-slate-800 text-white py-2.5 rounded-xl text-xs font-bold">جرّب المزامنة دلوقتي</button>
+            </div>`;
+        }
+        function attDiagFlush() {
+            try {
+                if (window.V2 && V2.flush) { V2.flush(); showToast('بحاول أزامن دلوقتي…'); setTimeout(() => renderContent(), 1200); return; }
+            } catch (e) { }
+            showToast('مفيش مزامنة متاحة دلوقتي', 'error');
+        }
+        function attDiagLoad() {
+            try { const d = JSON.parse(localStorage.getItem('center_attdiag') || 'null'); if (d) { AUTOSAVE.lastAt = Number(d.at) || 0; AUTOSAVE.lastRows = Number(d.rows) || 0; } } catch (e) { }
+        }
+        function attDiagSave(rows) {
+            AUTOSAVE.lastAt = Date.now(); AUTOSAVE.lastRows = Number(rows) || 0;
+            try { localStorage.setItem('center_attdiag', JSON.stringify({ at: AUTOSAVE.lastAt, rows: AUTOSAVE.lastRows })); } catch (e) { }
+        }
+        function attClock(ts) {
+            const d = new Date(Number(ts) || Date.now());
+            const h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0');
+            const h12 = (h % 12) || 12;
+            return h12 + ':' + m + (h < 12 ? 'ص' : 'م');
+        }
+        function ghubAutoText(eid) {
+            const st = AUTOSAVE.state[eid];
+            if (!st) return '';
+            if (st.s === 'saving') return '<span class="text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-[8px] ml-1"></i>بيتحفظ…</span>';
+            if (st.s === 'saved') return '<span class="text-emerald-600">✓ اتحفظ ' + attClock(st.at) + '</span>';
+            if (st.s === 'pending') return '<span class="text-amber-600">⏳ مستني المزامنة</span>';
+            return '<span class="text-rose-600">✕ مش اتحفظ — <button type="button" onclick="ghubAttRetry(\'' + eid + '\')" class="underline font-black">حاول تاني</button></span>';
+        }
+        function ghubAttMark(eid) {
+            const el = document.getElementById('gha-s-' + eid);
+            if (el) el.innerHTML = ghubAutoText(eid);
+        }
+        function ghubAttRetry(eid) { ghubAutoSave(eid); }
+        // مع الحفظ الفوري: العلم بيتشال أول ما كل الصفوف تبقى متحفظة
+        function ghubAutoClean() {
+            const bad = Object.keys(AUTOSAVE.state).some(k => {
+                const st = AUTOSAVE.state[k];
+                return st && (st.s === 'saving' || st.s === 'failed' || st.s === 'pending');
+            });
+            if (bad) return;
+            GHA.dirty = false;
+            const dw = document.getElementById('gha-dirty');
+            if (dw) dw.innerHTML = ghubDirtyHTML();
+        }
+        function ghubAutoSave(eid) {
+            AUTOSAVE.state[eid] = { s: 'saving', at: Date.now() };
+            ghubAttMark(eid);
+            clearTimeout(AUTOSAVE.timers[eid]);
+            AUTOSAVE.timers[eid] = setTimeout(function () { ghubAutoSaveRun(eid); }, 300);
+        }
+        function ghubAutoSaveRun(eid) {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const st = (g.students || []).find(x => String(x.id) === String(eid));
+            if (!st) return;
+            const d = ghubDate();
+            const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
+            const mine = (a) => String(a.groupId || '') === String(g.id) && String(a.date) === d &&
+                ((a.studentId != null && stu && String(a.studentId) === String(stu.id)) || nameKey(a.studentName) === nameKey(st.name));
+            const all = DB.get('attendance');
+            const old = all.find(mine);
+            const keep = all.filter(a => !mine(a));
+            keep.push({
+                id: old ? old.id : Date.now() + Math.floor(Math.random() * 1000),
+                studentName: st.name,
+                studentId: stu ? stu.id : null,
+                subject: (g.subject || '').trim(),
+                status: GHA.att[st.id] || 'حاضر',
+                date: d,
+                groupId: g.id,
+                groupName: g.name,
+                savedAt: Date.now()
+            });
+            DB.set('attendance', keep);
+            ensureSessFor(g.id, d);
+            if (typeof dropAttIndex === 'function') { try { dropAttIndex(); } catch (e) { } }
+            attDiagSave(1);
+            AUTOSAVE.state[eid] = { s: 'saving', at: Date.now() };
+            ghubAttMark(eid);
+            const t0 = Date.now();
+            const check = function () {
+                const pending = (window.V2 && typeof V2.pending === 'number') ? V2.pending : 0;
+                const err = (window.V2 && V2.lastError) ? String(V2.lastError) : '';
+                const net = (window.V2 && V2.net) ? V2.net : 'online';
+                if (err) { AUTOSAVE.state[eid] = { s: 'failed', at: Date.now(), err: err }; AUTOSAVE.lastErr = err; ghubAttMark(eid); return; }
+                if (pending === 0) { AUTOSAVE.state[eid] = { s: 'saved', at: Date.now() }; AUTOSAVE.lastErr = ''; ghubAttMark(eid); ghubAutoClean(); return; }
+                if (Date.now() - t0 > 9000) { AUTOSAVE.state[eid] = { s: 'pending', at: Date.now() }; ghubAttMark(eid); return; }
+                setTimeout(check, 350);
+            };
+            setTimeout(check, 350);
         }
         // الضغط على اسم الطالب في تبويب الحضور بيفتح ملفه، والرجوع بيرجع لنفس الشاشة
         function ghubOpenStudent(eid) {
@@ -1208,6 +1454,7 @@
                         <span class="w-5 text-center text-[10px] font-bold text-slate-400">${x.n}</span>
                         <span class="min-w-0 flex-1">
                             <button type="button" onclick="ghubOpenStudent('${st.id}')" class="block w-full text-right text-xs font-bold text-slate-800 truncate"><span class="underline decoration-dotted decoration-slate-300">${esc(st.name)}</span></button>
+                            <span id="gha-s-${st.id}" class="block text-[9.5px] font-bold mt-0.5">${ghubAutoText(st.id)}</span>
                             ${prizeBadgeHTML(g, st)}
                         </span>
                         <span id="gha-${st.id}" class="flex gap-1 shrink-0 w-[9.5rem]">${ghubChips(st.id)}</span>
@@ -1219,6 +1466,7 @@
             (g.students || []).forEach(st => { GHA.att[st.id] = v; });
             GHA.dirty = true;
             renderContent();
+            ghubAttSave();   // «الكل حاضر» بيتحفظ على طول كمان
         }
         // الحفظ: نفس شكل صف الحضور بالظبط، وبيستبدل صفوف طلاب القايمة بس
         function ghubAttSave() {
@@ -1247,6 +1495,8 @@
                 n++;
             });
             DB.set('attendance', out);
+            ensureSessFor(g.id, d);
+            attDiagSave(n);
             GHA.dirty = false;
             try { dropAttIndex(); } catch (e) { }
             showToast('اتحفظ حضور ' + n + ' طالب');
@@ -9860,7 +10110,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-153"></script>
-    <script src="qbank.js?v=20261222v2-153"></script>
+    <script src="v2boot.js?v=20261222v2-159"></script>
+    <script src="qbank.js?v=20261222v2-159"></script>
 </body>
 </html>
