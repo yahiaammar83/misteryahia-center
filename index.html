@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-127 -->
+    <!-- build-stamp: 20261222v2-129 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -37,6 +37,15 @@
     </style>
     <!-- Tailwind CSS — CSS جاهز متولد وقت البناء (بدل سكربت الـJIT) -->
     <link rel="stylesheet" href="tw.css">
+    <style>
+        #par-print { display: none; }
+        @media print {
+            body.par-printing > *:not(#par-print) { display: none !important; }
+            body.par-printing #par-print { display: block !important; }
+            body.par-printing #par-print img { width: 100%; height: auto; display: block; }
+            @page { size: A4 portrait; margin: 8mm; }
+        }
+    </style>
 </head>
 <body class="bg-slate-50 text-slate-800 antialiased selection:bg-indigo-500 selection:text-white">
 
@@ -125,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-127"></script>
+    <script src="v2core.js?v=20261222v2-129"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1029,6 +1038,7 @@
                         <th class="pb-1">الحصة</th><th class="pb-1 text-center">تسميع</th><th class="pb-1 text-center">واجب</th><th class="pb-1 text-center">امتحان</th>
                     </tr></thead><tbody>${rows || '<tr><td colspan="4" class="py-3 text-center text-[11px] text-slate-400">مفيش حصص في الشهر ده</td></tr>'}</tbody></table>
                     <p class="text-[10px] text-slate-400">«غ» غياب · «-» معندوش تسميع · «X» صفر — والاتنين الأولانيين مش داخلين في المتوسط.</p>
+                    <button onclick="parOpen('${esc(String(cellSidOf(st) != null ? cellSidOf(st) : st.sid || ''))}', '${esc(ym)}')" class="w-full bg-indigo-600 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-file-lines text-[11px] ml-1"></i>تقرير ولي الأمر</button>
                 </div>`);
         }
         // درجة الحصة النهائية: تتعدل للحصة دي بس وبتتحفظ معاها
@@ -2009,6 +2019,7 @@
                     <a href="tel:${esc(String(stu.phone || ''))}" class="flex-1 bg-white/15 border border-white/20 rounded-xl py-2 text-center text-[11px] font-bold"><i class="fa-solid fa-phone text-[10px] ml-1"></i>${esc(stu.phone || 'مفيش رقم')}</a>
                     ${stu.parentName ? `<div class="flex-1 bg-white/10 border border-white/15 rounded-xl py-2 text-center text-[11px] font-bold truncate">${esc(stu.parentName)}</div>` : ''}
                 </div>
+                <button onclick="parOpen('${sid}')" class="w-full mt-2 bg-white text-indigo-700 rounded-xl py-2.5 text-[11px] font-black shadow-sm"><i class="fa-solid fa-file-lines text-[10px] ml-1"></i>تقرير ولي الأمر</button>
             </div>`;
             const editCard = !STU.edit ? '' : `<div id="stu-edit-card" class="bg-white border border-indigo-100 rounded-2xl p-4 shadow-sm space-y-3">
                 <div class="flex justify-between items-center"><p class="text-xs font-black text-slate-700">تعديل البيانات</p><button onclick="stuToggleEdit()" class="text-[10px] font-bold text-slate-400">إلغاء</button></div>
@@ -8187,6 +8198,319 @@
             } else { el.select(); document.execCommand('copy'); done(); }
         }
 
+
+        // =====================================================================
+        // تقرير ولي الأمر: كارت صفحة واحدة (صورة ١٠٨٠×١٣٥٠) + مشاركة واتساب + PDF
+        // =====================================================================
+        const PAR = { sid: null, ym: null, showMoney: true, note: '' };
+
+        function parStudentOf(sid) { return studentById(sid) || null; }
+        function parGroupsOf(st) {
+            return gGroups().filter(g => (g.students || []).some(x =>
+                (x.sid != null && String(x.sid) === String(st.id)) || nameKey(x.name) === nameKey(st.name)));
+        }
+        function parData(sid, ym) {
+            const st = parStudentOf(sid);
+            if (!st) return null;
+            ym = ym || todayISO().slice(0, 7);
+            const d = monthReportData(st, ym);
+            const gs = parGroupsOf(st);
+            const g = gs[0] || null;
+            const canMoney = !(window.V2 && !V2.canFinance());
+            let points = null, rank = null, rankN = null;
+            const exams = [];
+            if (g) {
+                const entry = (g.students || []).find(x => (x.sid != null && String(x.sid) === String(st.id)) || nameKey(x.name) === nameKey(st.name));
+                const rows = ptsRows(g, ym).slice().sort((a, b) => b.total - a.total);
+                const i = entry ? rows.findIndex(r => String(r.st.id) === String(entry.id)) : -1;
+                if (i >= 0) { points = rows[i].total; rank = i + 1; rankN = rows.length; }
+                (g.sessions || []).filter(x => x.exam && String(x.date || '').slice(0, 7) === ym).forEach(x => {
+                    if (!entry) return;
+                    const v = examCell(g, x, entry).v;
+                    if (v === '' || v == null) return;
+                    exams.push({ name: ghubExamName(x), mark: markText(v), max: sessMax(g, x, 'm') });
+                });
+            }
+            const attN = d.present + d.late + d.absent;
+            const attPct = attN ? Math.round((d.present + d.late) / attN * 100) : null;
+            const gr = (d.grades || [])[0] || null;
+            return {
+                center: 'سنتر المستقبل',
+                name: st.name || '',
+                grade: st.grade || '',
+                group: g ? g.name : (gs.map(x => x.name).join(' · ')),
+                subject: g && g.subject ? g.subject : (st.subject || ''),
+                ym: ym,
+                monthText: monthLabel(ym),
+                present: d.present, late: d.late, absent: d.absent, attN: attN, attPct: attPct,
+                avgT: gr ? gr.avgT : null, scaleT: gr ? gr.scaleT : null,
+                avgV: gr ? gr.avgV : null, scaleV: gr ? gr.scaleV : null,
+                exams: exams,
+                points: points, rank: rank, rankN: rankN,
+                note: (PAR.note || st.parNote || '').trim(),
+                money: canMoney ? { paid: d.paid, due: d.due ? d.due.remaining : 0, total: d.due ? d.due.total : 0 } : null,
+                showMoney: !!(canMoney && PAR.showMoney),
+                phone: String(st.phone || '')
+            };
+        }
+
+        // --- الرسم على كانفس (عربي RTL) ---
+        function parFont(ctx, size, weight) { ctx.font = (weight || 'bold') + ' ' + size + 'px Cairo, Tahoma, sans-serif'; }
+        function parLines(ctx, text, maxW) {
+            const words = String(text || '').split(/\s+/).filter(Boolean);
+            const out = []; let line = '';
+            words.forEach(w => {
+                const t = line ? line + ' ' + w : w;
+                if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t;
+            });
+            if (line) out.push(line);
+            return out;
+        }
+        function parCanvas(d) {
+            const W = 1080, H = 1350;
+            const cv = document.createElement('canvas');
+            cv.width = W; cv.height = H;
+            const ctx = cv.getContext('2d');
+            ctx.direction = 'rtl'; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
+            // خلفية
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+            // هيدر
+            const grad = ctx.createLinearGradient(W, 0, 0, 260);
+            grad.addColorStop(0, '#4338ca'); grad.addColorStop(1, '#7c3aed');
+            ctx.fillStyle = grad; ctx.fillRect(0, 0, W, 250);
+            ctx.fillStyle = '#ffffff'; parFont(ctx, 56, '900'); ctx.fillText(d.center, W - 60, 105);
+            parFont(ctx, 32, 'bold'); ctx.fillStyle = '#e0e7ff';
+            ctx.fillText('تقرير الطالب · ' + d.monthText, W - 60, 165);
+            parFont(ctx, 24, 'bold'); ctx.fillStyle = '#c7d2fe';
+            ctx.fillText('إدارة السنتر · متابعة الطالب', W - 60, 210);
+            // اسم الطالب
+            let y = 330;
+            ctx.fillStyle = '#0f172a'; parFont(ctx, 62, '900');
+            ctx.fillText(d.name, W - 60, y);
+            y += 50;
+            ctx.fillStyle = '#64748b'; parFont(ctx, 32, 'bold');
+            const sub = [d.grade, d.group, d.subject].filter(Boolean).join(' · ');
+            ctx.fillText(sub, W - 60, y);
+            // صناديق الحضور
+            y += 50;
+            const bw = (W - 120 - 30) / 3, bh = 130;
+            const boxes = [
+                { t: 'حضور', v: String(d.present), c: '#059669', bg: '#ecfdf5' },
+                { t: 'غياب', v: String(d.absent), c: '#e11d48', bg: '#fff1f2' },
+                { t: 'تأخير', v: String(d.late), c: '#d97706', bg: '#fffbeb' }
+            ];
+            boxes.forEach((b, i) => {
+                const x = W - 60 - bw - i * (bw + 15);
+                ctx.fillStyle = b.bg; ctx.beginPath();
+                if (ctx.roundRect) { ctx.roundRect(x, y, bw, bh, 24); ctx.fill(); } else ctx.fillRect(x, y, bw, bh);
+                ctx.fillStyle = b.c; parFont(ctx, 46, '900'); ctx.textAlign = 'center';
+                ctx.fillText(b.v, x + bw / 2, y + 74);
+                ctx.fillStyle = '#64748b'; parFont(ctx, 26, 'bold');
+                ctx.fillText(b.t, x + bw / 2, y + 112);
+                ctx.textAlign = 'right';
+            });
+            // نسبة الحضور
+            y += bh + 60;
+            ctx.fillStyle = '#0f172a'; parFont(ctx, 30, 'bold');
+            ctx.fillText('نسبة الحضور', W - 60, y);
+            parFont(ctx, 30, '900'); ctx.fillStyle = '#4338ca';
+            ctx.fillText(d.attPct == null ? '—' : d.attPct + '%', 60 + 130, y);
+            ctx.fillStyle = '#e2e8f0'; ctx.fillRect(60, y + 16, W - 120, 18);
+            if (d.attPct != null) { ctx.fillStyle = '#4338ca'; ctx.fillRect(60, y + 16, (W - 120) * Math.max(0, Math.min(100, d.attPct)) / 100, 18); }
+            // الدرجات
+            y += 90;
+            const row = (label, val, scale) => {
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(60, y - 40, W - 120, 96);
+                ctx.fillStyle = '#334155'; parFont(ctx, 32, 'bold'); ctx.fillText(label, W - 90, y + 14);
+                parFont(ctx, 40, '900'); ctx.fillStyle = '#0f172a';
+                ctx.fillText(val == null ? '—' : (f1(val) + ' من ' + scale), 60 + 300, y + 16);
+                y += 112;
+            };
+            row('متوسط التسميع', d.avgT, d.scaleT || 10);
+            row('متوسط الواجب', d.avgV, d.scaleV || 20);
+            // الامتحانات
+            if (d.exams.length) {
+                ctx.fillStyle = '#0f172a'; parFont(ctx, 30, '900');
+                ctx.fillText('درجات الامتحانات', W - 60, y); y += 46;
+                d.exams.slice(0, 4).forEach(ex => {
+                    ctx.fillStyle = '#475569'; parFont(ctx, 28, 'bold');
+                    const nm = parLines(ctx, ex.name, W - 320)[0];
+                    ctx.fillText(nm, W - 60, y);
+                    ctx.fillStyle = '#b45309'; parFont(ctx, 30, '900');
+                    // «10 من 30» أوضح من «10/30» اللي بتتقلب في العربي
+                    ctx.fillText(ex.mark + ' من ' + ex.max, 60 + 260, y);
+                    y += 44;
+                });
+                y += 10;
+            }
+            // النقاط والترتيب
+            if (d.points != null) {
+                ctx.fillStyle = '#eef2ff'; ctx.fillRect(60, y - 36, W - 120, 92);
+                ctx.fillStyle = '#3730a3'; parFont(ctx, 30, 'bold');
+                ctx.fillText('النقاط', W - 90, y + 14);
+                parFont(ctx, 38, '900');
+                ctx.fillText(String(Math.round(d.points)), 60 + 260, y + 16);
+                parFont(ctx, 28, 'bold'); ctx.fillStyle = '#4f46e5';
+                ctx.fillText('الترتيب ' + d.rank + ' من ' + d.rankN, W - 260, y + 14);
+                y += 108;
+            }
+            // المدفوع والمتبقي
+            if (d.showMoney && d.money) {
+                ctx.fillStyle = '#f0fdf4'; ctx.fillRect(60, y - 36, W - 120, 92);
+                ctx.fillStyle = '#065f46'; parFont(ctx, 28, 'bold');
+                ctx.fillText('مدفوع ' + money(d.money.paid) + ' ج', W - 90, y + 14);
+                ctx.fillStyle = d.money.due > 0 ? '#b45309' : '#065f46';
+                ctx.fillText(d.money.due > 0 ? 'متبقي ' + money(d.money.due) + ' ج' : 'الشهر مسدد', 60 + 320, y + 14);
+                y += 108;
+            }
+            // ملاحظة المعلم
+            if (d.note) {
+                ctx.fillStyle = '#fffbeb'; ctx.fillRect(60, y - 30, W - 120, 150);
+                ctx.fillStyle = '#92400e'; parFont(ctx, 26, '900');
+                ctx.fillText('ملاحظة المعلم', W - 90, y + 6);
+                ctx.fillStyle = '#78350f'; parFont(ctx, 27, 'bold');
+                parLines(ctx, d.note, W - 200).slice(0, 3).forEach((ln, i) => ctx.fillText(ln, W - 90, y + 48 + i * 38));
+            }
+            // فوتر
+            ctx.fillStyle = '#94a3b8'; parFont(ctx, 24, 'bold');
+            ctx.fillText('سنتر المستقبل · تقرير ' + d.monthText, W - 60, H - 50);
+            return cv;
+        }
+
+        function parPreview() {
+            const d = parData(PAR.sid, PAR.ym);
+            const img = document.getElementById('par-img');
+            if (!d || !img) return;
+            img.src = parCanvas(d).toDataURL('image/png');
+            const tgl = document.getElementById('par-money-tgl');
+            if (tgl) tgl.checked = !!PAR.showMoney;
+        }
+
+        function parOpen(sid, ym) {
+            PAR.sid = String(sid);
+            PAR.ym = ym || (GH.date || todayISO()).slice(0, 7);
+            PAR.showMoney = true;
+            const st = parStudentOf(sid);
+            PAR.note = st && st.parNote ? String(st.parNote) : '';
+            const d = parData(PAR.sid, PAR.ym);
+            if (!d) { showToast('الطالب مش موجود', 'error'); return; }
+            const canMoney = !!d.money;
+            openModal(`${modalHead('تقرير ولي الأمر')}
+                <div class="space-y-2">
+                    <img id="par-img" alt="تقرير ولي الأمر" class="w-full rounded-2xl border border-slate-200 bg-white">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div><label class="${lblCls}">رقم ولي الأمر</label>
+                            <input id="par-phone" type="tel" inputmode="tel" value="${esc(d.phone)}" placeholder="01xxxxxxxxx" class="${inputCls}"></div>
+                        <div><label class="${lblCls}">ملاحظة المعلم (اختياري)</label>
+                            <input id="par-note" value="${esc(d.note)}" placeholder="مثال: مستواه اتحسن الشهر ده" class="${inputCls}"></div>
+                    </div>
+                    ${canMoney ? `<label class="flex items-center gap-2 bg-emerald-50 border border-emerald-100 rounded-xl px-3 py-2">
+                        <input id="par-money-tgl" type="checkbox" checked onchange="PAR.showMoney=this.checked;parPreview()" class="w-4 h-4 accent-emerald-600">
+                        <span class="text-[11px] font-bold text-emerald-800">إظهار المدفوع والمتبقي في التقرير</span>
+                    </label>` : ''}
+                    <button onclick="parSend()" class="w-full bg-emerald-600 text-white py-3 rounded-xl text-xs font-black"><i class="fa-brands fa-whatsapp ml-1"></i>ابعت لولي الأمر</button>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button onclick="parPrint()" class="bg-indigo-600 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-file-pdf text-[11px] ml-1"></i>حمّل PDF</button>
+                        <button onclick="parSaveImg()" class="bg-slate-800 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-download text-[11px] ml-1"></i>حمّل صورة</button>
+                    </div>
+                    <p class="text-[10px] text-slate-400 leading-4">الصورة بتتبعت على واتساب جاهزة. لو المتصفح مش بيدعم المشاركة المباشرة، هنزّل الصورة ونفتح واتساب برسالة مختصرة.</p>
+                </div>`);
+            const noteEl = document.getElementById('par-note');
+            if (noteEl) noteEl.addEventListener('input', () => { PAR.note = noteEl.value; parPreview(); });
+            parPreview();
+        }
+
+        function parCurrent() {
+            const noteEl = document.getElementById('par-note');
+            const phEl = document.getElementById('par-phone');
+            if (noteEl) PAR.note = noteEl.value;
+            const d = parData(PAR.sid, PAR.ym);
+            if (d && phEl) d.phone = phEl.value.trim();
+            return d;
+        }
+        function parSaveNote() {
+            const st = parStudentOf(PAR.sid);
+            if (!st) return;
+            const students = DB.get('students');
+            const rec = students.find(x => String(x.id) === String(st.id));
+            if (rec) { rec.parNote = String(PAR.note || ''); DB.set('students', students); }
+        }
+        function parIntl(raw) {
+            const digits = String(raw || '').replace(/\D/g, '');
+            if (!digits) return '';
+            if (digits.startsWith('20')) return digits;
+            if (digits.startsWith('0')) return '2' + digits;
+            return digits;
+        }
+        function parShortText(d) {
+            const bits = [];
+            bits.push('تقرير ' + d.name + ' · ' + d.monthText);
+            if (d.attPct != null) bits.push('الحضور ' + d.attPct + '%');
+            if (d.avgT != null) bits.push('التسميع ' + f1(d.avgT) + ' من ' + d.scaleT);
+            if (d.avgV != null) bits.push('الواجب ' + f1(d.avgV) + ' من ' + d.scaleV);
+            bits.push('إدارة سنتر المستقبل');
+            return bits.join(' | ');
+        }
+        function parFileName(d) {
+            const safe = String(d.name || 'student').replace(/[\\/:*?"<>|\s]+/g, '-');
+            return 'تقرير-' + safe + '-' + d.ym + '.png';
+        }
+        function parDownload(cv) {
+            const d = parCurrent();
+            const a = document.createElement('a');
+            a.href = cv.toDataURL('image/png');
+            a.download = parFileName(d || { name: 'student', ym: PAR.ym });
+            document.body.appendChild(a); a.click(); a.remove();
+        }
+        async function parSend() {
+            const d = parCurrent();
+            if (!d) return;
+            const intl = parIntl(document.getElementById('par-phone') ? document.getElementById('par-phone').value : d.phone);
+            if (!intl) { showToast('اكتب رقم ولي الأمر الأول', 'error'); const el = document.getElementById('par-phone'); if (el) el.focus(); return; }
+            parSaveNote();
+            const cv = parCanvas(d);
+            const name = parFileName(d);
+            try {
+                const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+                if (blob && navigator.canShare) {
+                    const file = new File([blob], name, { type: 'image/png' });
+                    if (navigator.canShare({ files: [file] })) {
+                        await navigator.share({ files: [file], title: 'تقرير ' + d.name, text: parShortText(d) });
+                        showToast('اتفتح شيت المشاركة');
+                        return;
+                    }
+                }
+            } catch (e) {
+                if (e && (e.name === 'AbortError' || String(e).indexOf('cancel') !== -1)) return;
+            }
+            // المتصفح مش بيدعم مشاركة الملفات: نزّل الصورة وافتح واتساب
+            parDownload(cv);
+            const url = 'https://wa.me/' + intl + '?text=' + encodeURIComponent(parShortText(d));
+            try { window.open(url, '_blank'); } catch (e) { }
+            showToast('اتحملت الصورة — ابعتها على واتساب');
+        }
+        function parSaveImg() {
+            const d = parCurrent();
+            if (!d) return;
+            parSaveNote();
+            parDownload(parCanvas(d));
+            showToast('اتحملت صورة التقرير');
+        }
+        function parPrint() {
+            const d = parCurrent();
+            if (!d) return;
+            parSaveNote();
+            const url = parCanvas(d).toDataURL('image/png');
+            let box = document.getElementById('par-print');
+            if (!box) { box = document.createElement('div'); box.id = 'par-print'; document.body.appendChild(box); }
+            box.innerHTML = '<img src="' + url + '" alt="تقرير">';
+            document.body.classList.add('par-printing');
+            setTimeout(() => {
+                try { window.print(); } catch (e) { showToast('المتصفح مش بيسمح بالطباعة', 'error'); }
+                setTimeout(() => document.body.classList.remove('par-printing'), 800);
+            }, 150);
+        }
+
         // --- Monthly student report (تقرير شهري) ---
         function monthLabel(ym) {
             const p = String(ym || '').split('-');
@@ -8840,7 +9164,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-127"></script>
-    <script src="qbank.js?v=20261222v2-127"></script>
+    <script src="v2boot.js?v=20261222v2-129"></script>
+    <script src="qbank.js?v=20261222v2-129"></script>
 </body>
 </html>
