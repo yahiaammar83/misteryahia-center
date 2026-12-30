@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-114 -->
+    <!-- build-stamp: 20261222v2-116 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-114"></script>
+    <script src="v2core.js?v=20261222v2-116"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -765,6 +765,46 @@
         }
 
 
+        // ===== جايزة التسميع: الدرجة النهائية في حصتين ورا بعض =====
+        // «آخر حصتين متسجل فيهم تسميع» = بنتخطى حصص الامتحان والحصص اللي من غير تسميع،
+        // وأي حصة الطالب مالوش فيها درجة تسميع. الدرجة النهائية = درجة الحصة نفسها الكاملة.
+        function prizeSessions(g) {
+            return (g.sessions || []).filter(s => sessTEditable(g, s))
+                .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        }
+        function prizeState(g, st) {
+            const since = st && st.prizeAt ? String(st.prizeAt) : '';
+            const hits = [];
+            prizeSessions(g).forEach(s => {
+                if (since && String(s.date) < since) return;   // اللي قبل تاريخ التسليم بس
+                const v = getCell(g, s, st, 't');
+                if (v === '' || v == null || typeof v !== 'number') return;
+                hits.push({ date: s.date, v: v, max: sessMax(g, s, 't') });
+            });
+            if (hits.length < 2) return null;
+            const a = hits[hits.length - 2], b = hits[hits.length - 1];
+            return (a.v >= a.max && b.v >= b.max) ? { a: a, b: b } : null;
+        }
+        function prizeBadgeHTML(g, st) {
+            const p = prizeState(g, st);
+            if (!p) return '';
+            return `<span class="inline-flex items-center gap-1 mt-0.5">
+                <span class="text-[9px] font-black text-amber-800 bg-amber-100 border border-amber-200 rounded-md px-1.5 py-0.5">🎁 ليه جايزة</span>
+                <button onclick="event.stopPropagation();prizeClaim('${g.id}','${st.id}')" class="text-[9px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5">اتسلمت</button>
+            </span>`;
+        }
+        function prizeClaim(gid, eid) {
+            const gs = gGroups();
+            const g = gs.find(x => String(x.id) === String(gid));
+            if (!g) return;
+            const st = (g.students || []).find(x => String(x.id) === String(eid));
+            if (!st) return;
+            st.prizeAt = todayISO();
+            DB.set('gradegroups', gs);
+            showToast('اتسجلت الجايزة · ' + todayISO().split('-').reverse().join('/'));
+            renderContent();
+        }
+
         // ===== تبويب تسجيل الحضور: حضور بس (من غير درجات ولا دفع) =====
         const GHA = { key: null, att: {} };
         function ghubAttKey() { return String(GH.gid) + '|' + ghubDate(); }
@@ -1027,7 +1067,10 @@
                     <div id="gha-counts">${ghubAttCountsHTML()}</div>
                     <div class="space-y-1.5 mt-2">${stus.map((st, i) => `<div class="flex items-center gap-2 bg-slate-50 rounded-xl px-2 py-1.5">
                         <span class="w-5 text-center text-[10px] font-bold text-slate-400">${i + 1}</span>
-                        <span class="text-xs font-bold text-slate-800 truncate flex-1">${esc(st.name)}</span>
+                        <span class="min-w-0 flex-1">
+                            <span class="block text-xs font-bold text-slate-800 truncate">${esc(st.name)}</span>
+                            ${prizeBadgeHTML(g, st)}
+                        </span>
                         <span id="gha-${st.id}" class="flex gap-1 shrink-0 w-[9.5rem]">${ghubChips(st.id)}</span>
                     </div>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-3">مفيش طلاب</p>'}</div>
                     <button onclick="ghubAttSave()" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الحضور</button>
@@ -1063,7 +1106,7 @@
                     return `<input data-eid="${eid}" data-col="${col}" type="text" inputmode="numeric" autocomplete="off" value="${shown}" oninput="ghubGradeSet('${eid}','${col}',this.value)" onblur="ghubGradeClamp(this)" class="w-full h-9 rounded-xl border border-slate-200 bg-white text-center text-sm font-black text-slate-800 focus:border-indigo-400 outline-none" placeholder="·">`;
                 };
                 const rows = stus.map((st, i) => `<tr class="border-t border-slate-100">
-                    <td class="py-1.5 pr-1 text-[11px] font-bold text-slate-800"><span class="text-slate-400 text-[10px] ml-1">${i + 1}</span>${esc(st.name)}</td>
+                    <td class="py-1.5 pr-1 text-[11px] font-bold text-slate-800"><span class="text-slate-400 text-[10px] ml-1">${i + 1}</span>${esc(st.name)}${prizeBadgeHTML(g, st)}</td>
                     <td class="py-1.5 px-1 w-16">${cell(st.id, 't', maxT)}</td>
                     <td class="py-1.5 pl-1 w-16">${cell(st.id, 'v', maxH)}</td>
                 </tr>`).join('');
@@ -8573,7 +8616,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-114"></script>
-    <script src="qbank.js?v=20261222v2-114"></script>
+    <script src="v2boot.js?v=20261222v2-116"></script>
+    <script src="qbank.js?v=20261222v2-116"></script>
 </body>
 </html>
