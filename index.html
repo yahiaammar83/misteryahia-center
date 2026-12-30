@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-132 -->
+    <!-- build-stamp: 20261222v2-134 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -130,7 +130,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-132"></script>
+    <script src="v2core.js?v=20261222v2-134"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -372,7 +372,7 @@
         // «نصيبي» — حساب المعلم: نسبة من اللي اتحصّل فعلًا من طلاب مجموعاته
         // المعلم بيشوف مجموعاته هو بس: مفيش إجمالي سنتر ولا معلمين تانيين ولا مصروفات.
         // =====================================================================
-        const MSH = { ym: null };
+        const MSH = { ym: null, tid: null };
         function myTeacherRec() {
             const s = (window.V2 && V2.session) ? V2.session : null;
             if (!s) return null;
@@ -447,9 +447,22 @@
             MSH.ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
             renderContent();
         }
+        function mshTeachers() { return DB.get('teachers') || []; }
+        function mshCurrentTeacher() {
+            const owner = !!(window.V2 && V2.canFinance && V2.canFinance());
+            if (!owner) return myTeacherRec();                 // المعلم بيشوف نفسه بس
+            const list = mshTeachers();
+            if (!list.length) return null;
+            const pick = list.find(x => MSH.tid != null && String(x.id) === String(MSH.tid));
+            return pick || list[0];
+        }
+        function mshPick(v) { MSH.tid = v; renderContent(); }
         function getMyShareHTML() {
-            const t = myTeacherRec();
-            if (!t) return `<div class="space-y-3 pb-24"><div class="bg-white border border-slate-100 rounded-2xl p-5 text-center shadow-sm"><i class="fa-solid fa-user-slash text-2xl text-slate-300 mb-2"></i><p class="text-xs font-bold text-slate-600">حسابك مش مربوط بملف معلم</p><p class="text-[11px] text-slate-400 mt-1">كلّم إدارة السنتر تربط حسابك بملفك.</p></div></div>`;
+            const owner = !!(window.V2 && V2.canFinance && V2.canFinance());
+            const t = mshCurrentTeacher();
+            if (!t) return owner
+                ? `<div class="space-y-3 pb-24"><div class="bg-white border border-slate-100 rounded-2xl p-5 text-center shadow-sm"><i class="fa-solid fa-user-group text-2xl text-slate-300 mb-2"></i><p class="text-xs font-bold text-slate-600">مفيش معلمين مسجلين</p><p class="text-[11px] text-slate-400 mt-1">ضيف معلم الأول من «المعلمين» عشان تشوف نصيبه.</p></div></div>`
+                : `<div class="space-y-3 pb-24"><div class="bg-white border border-slate-100 rounded-2xl p-5 text-center shadow-sm"><i class="fa-solid fa-user-slash text-2xl text-slate-300 mb-2"></i><p class="text-xs font-bold text-slate-600">حسابك مش مربوط بملف معلم</p><p class="text-[11px] text-slate-400 mt-1">كلّم إدارة السنتر تربط حسابك بملفك.</p></div></div>`;
             const ym = mshYm();
             const d = myShareMonth(t, ym);
             const box = (a, v, cls) => `<div class="bg-white border border-slate-100 rounded-2xl p-3 text-center shadow-sm"><p class="text-[10px] font-bold text-slate-400">${a}</p><p class="text-base font-black ${cls}">${v}</p></div>`;
@@ -466,17 +479,20 @@
                     </div>
                     <div class="grid grid-cols-3 gap-1.5 mt-2">
                         <div class="bg-slate-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-slate-400">المحصل</p><p class="text-xs font-black text-slate-700">${money(x.paid)} ج</p></div>
-                        <div class="bg-emerald-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-emerald-600">نصيبي</p><p class="text-xs font-black text-emerald-700">${money(x.my)} ج</p></div>
+                        <div class="bg-emerald-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-emerald-600">${owner ? 'نصيب المعلم' : 'نصيبي'}</p><p class="text-xs font-black text-emerald-700">${money(x.my)} ج</p></div>
                         <div class="bg-indigo-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-indigo-500">السنتر</p><p class="text-xs font-black text-indigo-700">${money(x.center)} ج</p></div>
                     </div>
                     ${rows ? `<div class="mt-2">${rows}</div>` : `<p class="text-[10px] text-slate-400 mt-2">مفيش تحصيل مسجل للمجموعة الشهر ده</p>`}
                 </div>`;
             }).join('');
+            const picker = owner ? `<div><label class="${lblCls}">المعلم</label>
+                <select onchange="mshPick(this.value)" class="${inputCls}">${mshTeachers().map(x => `<option value="${esc(String(x.id))}"${String(x.id) === String(t.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>` : '';
             return `<div class="space-y-3 pb-24">
                 <div>
-                    <h2 class="text-lg font-black text-slate-800">نصيبي</h2>
-                    <p class="text-xs text-slate-400">${esc(t.name)} · نسبتي ${money(d.pct.teacher)}% · السنتر ${money(d.pct.center)}%</p>
+                    <h2 class="text-lg font-black text-slate-800">${owner ? 'نصيب المعلم' : 'نصيبي'}</h2>
+                    <p class="text-xs text-slate-400">${esc(t.name)} · نسبته ${money(d.pct.teacher)}% · السنتر ${money(d.pct.center)}%</p>
                 </div>
+                ${picker}
                 <div class="flex items-center justify-between bg-white border border-slate-100 rounded-2xl px-2 py-1.5 shadow-sm">
                     <button onclick="mshShift(-1)" class="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-600"><i class="fa-solid fa-chevron-right text-[11px]"></i></button>
                     <p class="text-sm font-black text-slate-800">${esc(spYmLabel(ym))}</p>
@@ -484,7 +500,7 @@
                 </div>
                 <div class="grid grid-cols-3 gap-1.5">
                     ${box('المحصل', money(d.totalPaid) + ' ج', 'text-slate-700')}
-                    ${box('نصيبي', money(d.totalMy) + ' ج', 'text-emerald-700')}
+                    ${box(owner ? 'نصيب المعلم' : 'نصيبي', money(d.totalMy) + ' ج', 'text-emerald-700')}
                     ${box('نصيب السنتر', money(d.totalCenter) + ' ج', 'text-indigo-700')}
                 </div>
                 ${cards || '<p class="text-[11px] text-slate-400 text-center py-6">مفيش مجموعات مربوطة بحسابك</p>'}
@@ -511,7 +527,7 @@
                 </div>
 
                 <div class="space-y-2">
-                    ${(window.V2 && V2.isTeacher && V2.isTeacher()) ? card('myshare', 'fa-hand-holding-dollar', 'bg-emerald-50 text-emerald-600', 'نصيبي', 'تحصيل مجموعاتي ونصيبي ونصيب السنتر') : ''}
+                    ${((window.V2 && V2.isTeacher && V2.isTeacher()) || (window.V2 && V2.canFinance && V2.canFinance())) ? card('myshare', 'fa-hand-holding-dollar', 'bg-emerald-50 text-emerald-600', 'نصيبي', 'تحصيل المجموعات ونصيب المعلم والسنتر') : ''}
                     ${card('attendance', 'fa-clipboard-user', 'bg-teal-50 text-teal-600', 'الحضور', 'قايمة المجموعات وسجل الحضور')}
                     ${card('groups', 'fa-layer-group', 'bg-violet-50 text-violet-600', 'مجموعات', 'المجموعات وحصصها وطلابها')}
                     ${V2.canFinance() ? card('finances', 'fa-wallet', 'bg-emerald-50 text-emerald-600', 'المالية', 'الإيرادات والمصروفات والأرباح') : ''}
@@ -9290,7 +9306,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-132"></script>
-    <script src="qbank.js?v=20261222v2-132"></script>
+    <script src="v2boot.js?v=20261222v2-134"></script>
+    <script src="qbank.js?v=20261222v2-134"></script>
 </body>
 </html>
