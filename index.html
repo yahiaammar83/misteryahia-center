@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-143 -->
+    <!-- build-stamp: 20261222v2-150 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-143"></script>
+    <script src="v2core.js?v=20261222v2-150"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -330,8 +330,22 @@
         // زرار «رجوع» اللي جوه الشاشات: بيمشي على نفس تاريخ التنقل
         function appBack() {
             if (modalIsOpen()) { closeModal(); return; }
+            // الحضور اللي اتعلّم ولسه متحفظش: بنسأله قبل ما يخرج بدل ما يضيع
+            if (currentTab === 'ghub' && typeof GH !== 'undefined' && GH.tab === 'att'
+                && typeof GHA !== 'undefined' && GHA.dirty) { ghubAskSave(); return; }
+            appBackSkip();
+        }
+        function appBackSkip() {
             if (NAV.stack.length) { navRestore(NAV.stack.pop()); return; }
             if (currentTab !== 'dashboard') { switchTab('dashboard'); }
+        }
+        function ghubAskSave() {
+            openModal(`${modalHead('الحضور لسه متحفظش')}
+                <p class="text-sm text-slate-700 leading-6 mb-4">فيه حضور علّمته في الحصة دي ولسه متحفظش. تحفظه قبل ما تخرج؟</p>
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="closeModal(); ghubAttSave();" class="py-2.5 rounded-xl text-white text-[12px] font-black" style="background:#4f46e5">احفظ الحضور</button>
+                    <button onclick="closeModal(); GHA.dirty=false; appBackSkip();" class="py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-[12px] font-black">اطلع من غير حفظ</button>
+                </div>`);
         }
         // المودال اللي فيه كتابة (فورم) مبيتقفلش بالرجوع — الكتابة بتفضل مكانها
         function modalHasTyping() {
@@ -440,11 +454,11 @@
                 case 'questions':
                     main.innerHTML = QB.screen();
                     break;
-                case 'staff':
-                    main.innerHTML = V2.staffHTML();
-                    break;
                 case 'more':
                     main.innerHTML = getMoreHTML();
+                    break;
+                case 'staff':
+                    main.innerHTML = (window.V2 && V2.staffHTML) ? V2.staffHTML() : getMoreHTML();
                     break;
                 case 'myshare':
                     main.innerHTML = getMyShareHTML();
@@ -594,6 +608,16 @@
         }
 
         // --- شاشة «المزيد»: كل الشاشات اللي مش في الشريط السفلي ---
+        // خروج: تأكيد صغير الأول عشان مايخرجش بالغلط
+        function logoutNow() {
+            openModal(`${modalHead('خروج من الحساب')}
+                <p class="text-sm text-slate-700 leading-6 mb-4">هتخرج من حسابك وترجع لشاشة الدخول. بياناتك زي ما هي ومفيش حاجة بتتمسح.</p>
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="closeModal()" class="py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-[12px] font-black">رجوع</button>
+                    <button onclick="doLogout()" class="py-2.5 rounded-xl text-white text-[12px] font-black" style="background:#e11d48">خروج</button>
+                </div>`);
+        }
+        function doLogout() { closeModal(); try { V2.logout(); } catch (e) { } }
         function getMoreHTML() {
             const students = activeStudents();
             const teachers = DB.get('teachers');
@@ -608,21 +632,18 @@
             return `<div class="space-y-3 pb-4">
                 <div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
                     <h2 class="text-lg font-black text-slate-800">المزيد</h2>
-                    <p class="text-[11px] text-slate-400 mt-1 leading-5">كل الشاشات التانية في مكان واحد. الشريط تحت فيه الرئيسية ومجموعاتي والدرجات ودفع الحصص، وتسجيل الحضور بتوصله من الرئيسية أو من جوه المجموعة.</p>
+                    <p class="text-[11px] text-slate-400 mt-1 leading-5">كل الشاشات التانية في مكان واحد. الشريط تحت فيه الرئيسية ومجموعاتي والدرجات ودفع الحصص، وتسجيل الحضور بتوصله من الرئيسية أو من جوه المجموعة، وتقرير الشهر ورسالة ولي الأمر من ملف الطالب.</p>
                 </div>
 
                 <div class="space-y-2">
-                    ${((window.V2 && V2.isTeacher && V2.isTeacher()) || (window.V2 && V2.canFinance && V2.canFinance())) ? card('myshare', 'fa-hand-holding-dollar', 'bg-emerald-50 text-emerald-600', 'نصيبي', 'تحصيل المجموعات ونصيب المعلم والسنتر') : ''}
-                    ${card('attendance', 'fa-clipboard-user', 'bg-teal-50 text-teal-600', 'الحضور', 'قايمة المجموعات وسجل الحضور')}
                     ${card('groups', 'fa-layer-group', 'bg-violet-50 text-violet-600', 'مجموعات', 'المجموعات وحصصها وطلابها')}
-                    ${V2.canFinance() ? card('finances', 'fa-wallet', 'bg-emerald-50 text-emerald-600', 'المالية', 'الإيرادات والمصروفات والأرباح') : ''}
-                    ${card('questions', 'fa-database', 'bg-indigo-50 text-indigo-600', 'بنك الأسئلة', 'أسئلة الامتحانات وتوليد النماذج')}
                     ${card('students', 'fa-users', 'bg-blue-50 text-blue-600', 'الطلاب', 'قايمة الطلاب وبياناتهم')}
+                    ${card('questions', 'fa-database', 'bg-indigo-50 text-indigo-600', 'بنك الأسئلة', 'أسئلة الامتحانات وتوليد النماذج')}
                     ${card('teachers', 'fa-chalkboard-user', 'bg-sky-50 text-sky-600', 'المعلمين', 'بيانات المعلمين وحسابهم')}
-                    ${card('followup', 'fa-phone-volume', 'bg-amber-50 text-amber-600', 'متابعة', 'غياب متكرر ومتابعة أولياء الأمور')}
-                    ${V2.canManageStaff() ? card('staff', 'fa-user-shield', 'bg-slate-100 text-slate-700', 'الفريق', 'حسابات المساعدين والمعلمين') : ''}
-                    ${cardRow('V2.logout()', 'fa-right-from-bracket', 'bg-rose-50 text-rose-600', 'خروج', 'تسجيل الخروج من الحساب')}
-                    ${cardRow('openMonthReportModal()', 'fa-file-lines', 'bg-rose-50 text-rose-600', 'تقرير الشهر', 'حضور ودرجات ومدفوعات الطالب في الشهر')}
+                    ${((window.V2 && V2.canManageStaff && V2.canManageStaff())) ? card('staff', 'fa-users', 'bg-slate-100 text-slate-700', 'الفريق', 'حسابات المساعدين وصلاحياتهم') : ''}
+                    ${((window.V2 && V2.canFinance && V2.canFinance())) ? card('finances', 'fa-wallet', 'bg-emerald-50 text-emerald-600', 'المالية', 'الإيرادات والمصروفات والأرباح') : ''}
+                    ${((window.V2 && V2.isTeacher && V2.isTeacher()) || (window.V2 && V2.canFinance && V2.canFinance())) ? card('myshare', 'fa-hand-holding-dollar', 'bg-emerald-50 text-emerald-600', 'نصيبي', 'تحصيل المجموعات ونصيب المعلم والسنتر') : ''}
+                    ${cardRow('logoutNow()', 'fa-right-from-bracket', 'bg-rose-50 text-rose-600', 'خروج', 'تسجيل الخروج من الحساب')}
                 </div>
 
                 <div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
@@ -740,7 +761,9 @@
         }
         function homeOpenDay(day) { GH.day = day; GH.date = dayDateISO(day); switchTab('day'); }
         function homeOpenSubj(key) { GH.subj = key; switchTab('subject'); }
-        function homeOpenGroup(gid) { GH.gid = String(gid); GH.tab = 'att'; switchTab('ghub'); }
+        // فتح مجموعة من شاشة اليوم: التاريخ يبدأ من يوم الشاشة نفسه،
+        // مش من تاريخ قديم سايبه من «الحصة الماضية» أو من تاريخ اتغيّر في شاشة تانية
+        function homeOpenGroup(gid) { GH.gid = String(gid); GH.tab = 'att'; GH.date = dayDateISO(GH.day || todayDayName()); switchTab('ghub'); }
         function ghubSetDate(v) {
             if (!v) return;
             GH.date = String(v);
@@ -922,7 +945,7 @@
             <div><h2 class="text-lg font-black text-slate-800">${esc(sb ? sb.name : 'مادة')}</h2>
             <p class="text-xs text-slate-400">${sb ? sb.groups.length + ' مجموعة يوم ' + esc(day) : 'مفيش مجموعات'}</p></div>`;
             if (!sb) return `<div class="space-y-3 pb-24">${head}</div>`;
-            const d = GH.date || dayDateISO(day);
+            const d = dayDateISO(day); // بادج «اتحفظ/لسه» بيقرأ يوم الشاشة نفسه مش تاريخ التنقل العام
             const rows = sb.groups.map(g => {
                 const att = ghubAtt(g, d);
                 const done = att.saved > 0;
@@ -1088,7 +1111,8 @@
         function ghubAttInit(g, d) {
             const k = ghubAttKey();
             if (GHA.key === k) return;
-            GHA.key = k; GHA.att = {};
+            GHA.key = k; GHA.att = {}; GHA.dirty = false;
+            GH.attFilter = null;      // فلتر الحضور بيبدأ من غير تصفية مع كل حصة
             const rows = grpAttRows(g, d);
             (g.students || []).forEach(st => {
                 const m = rows.find(a => (a.studentId != null && st.sid != null && String(a.studentId) === String(st.sid)) || nameKey(a.studentName) === nameKey(st.name));
@@ -1103,7 +1127,12 @@
                 + one('غائب', 'bg-rose-600 text-white border-rose-600');
         }
         function ghubSetAtt(eid, v) {
+            if (GHA.att[eid] !== v) GHA.dirty = true;
             GHA.att[eid] = v;
+            const dw = document.getElementById('gha-dirty');
+            if (dw) dw.innerHTML = ghubDirtyHTML();
+            // الفلتر مفتوح والطالب بقى مش مطابق: يختفي من القايمة (من غير أي تغيير في حالته)
+            if (GH.attFilter && GH.attFilter !== v) { ghubAttRefresh(); return; }
             const row = document.getElementById('gha-' + eid);
             if (row) row.innerHTML = ghubChips(eid);
             const c = document.getElementById('gha-counts');
@@ -1123,17 +1152,62 @@
             const n = (x) => v.filter(y => y === x).length;
             return { h: n('حاضر'), l: n('متأخر'), a: n('غائب') };
         }
+        // صناديق حاضر/متأخر/غائب: عدّاد لكل حالة، ودوسة على الصندوق تعرض أصحاب الحالة دي بس
+        // (دوسة تانية على نفس الصندوق ترجّع الكل). الأعداد نفسها أعداد الكل مش أعداد الفلتر.
         function ghubAttCountsHTML() {
             const c = ghubAttCounts();
+            const box = (val, label, idleCls, idleTxt, onCls) => {
+                const on = GH.attFilter === val;
+                return `<button onclick="ghubAttFilter('${val}')" class="${on ? onCls + ' text-white' : idleCls} rounded-xl py-1.5 text-center border" style="border-color:${on ? 'transparent' : 'transparent'}">
+                    <p class="text-[9px] font-bold ${on ? 'text-white' : idleTxt}">${label}</p>
+                    <p class="text-base font-black ${on ? 'text-white' : idleTxt}">${val === 'حاضر' ? c.h : val === 'متأخر' ? c.l : c.a}</p>
+                </button>`;
+            };
             return `<div class="grid grid-cols-3 gap-1.5">
-                <div class="bg-emerald-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-emerald-600">حاضر</p><p class="text-base font-black text-emerald-700">${c.h}</p></div>
-                <div class="bg-amber-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-amber-600">متأخر</p><p class="text-base font-black text-amber-700">${c.l}</p></div>
-                <div class="bg-rose-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-rose-600">غايب</p><p class="text-base font-black text-rose-700">${c.a}</p></div>
-            </div>`;
+                ${box('حاضر', 'حاضر', 'bg-emerald-50', 'text-emerald-700', 'bg-emerald-600 border-emerald-600')}
+                ${box('متأخر', 'متأخر', 'bg-amber-50', 'text-amber-700', 'bg-amber-500 border-amber-500')}
+                ${box('غائب', 'غائب', 'bg-rose-50', 'text-rose-700', 'bg-rose-600 border-rose-600')}
+            </div>
+            <p class="text-[9.5px] text-slate-400 mt-1 text-center">دوس على أي حالة تعرض أصحابها بس · دوسة تانية ترجّع الكل</p>`;
+        }
+        function ghubAttFilter(v) {
+            GH.attFilter = (GH.attFilter === v) ? null : v;
+            ghubAttRefresh();
+        }
+        // تنبيه إن فيه حضور متحفظش — بيظهر أول ما يغيّر أي حالة
+        function ghubDirtyHTML() {
+            if (!GHA.dirty) return '';
+            return `<div class="mt-2 rounded-xl px-3 py-2 text-[10.5px] font-black" style="background:#fffbeb;border:1px solid #fde68a;color:#92400e"><i class="fa-solid fa-triangle-exclamation text-[10px] ml-1"></i>فيه تغييرات لسه متحفظتش — دوس «حفظ الحضور»</div>`;
+        }
+        function ghubAttRefresh() {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const c = document.getElementById('gha-counts');
+            if (c) c.innerHTML = ghubAttCountsHTML();
+            const l = document.getElementById('gha-list');
+            if (l) l.innerHTML = ghubAttListHTML(g, g.students || []);
+        }
+        // صفوف الحضور: الرقم بيفضل رقم الطالب في المجموعة حتى لو الفلتر شغال
+        function ghubAttListHTML(g, stus) {
+            const f = GH.attFilter;
+            const rows = stus.map((st, i) => ({ st: st, n: i + 1 })).filter(x => !f || (GHA.att[x.st.id] || 'حاضر') === f);
+            if (!rows.length) return `<p class="text-[11px] text-slate-400 text-center py-4">${f ? 'مفيش حد في الحالة دي' : 'مفيش طلاب'}</p>`;
+            return rows.map(x => {
+                const st = x.st;
+                return `<div class="flex items-center gap-2 bg-slate-50 rounded-xl px-2 py-1.5">
+                        <span class="w-5 text-center text-[10px] font-bold text-slate-400">${x.n}</span>
+                        <span class="min-w-0 flex-1">
+                            <button type="button" onclick="ghubOpenStudent('${st.id}')" class="block w-full text-right text-xs font-bold text-slate-800 truncate"><span class="underline decoration-dotted decoration-slate-300">${esc(st.name)}</span></button>
+                            ${prizeBadgeHTML(g, st)}
+                        </span>
+                        <span id="gha-${st.id}" class="flex gap-1 shrink-0 w-[9.5rem]">${ghubChips(st.id)}</span>
+                    </div>`;
+            }).join('');
         }
         function ghubAttAll(v) {
             const g = groupById(GH.gid); if (!g) return;
             (g.students || []).forEach(st => { GHA.att[st.id] = v; });
+            GHA.dirty = true;
             renderContent();
         }
         // الحفظ: نفس شكل صف الحضور بالظبط، وبيستبدل صفوف طلاب القايمة بس
@@ -1163,6 +1237,7 @@
                 n++;
             });
             DB.set('attendance', out);
+            GHA.dirty = false;
             try { dropAttIndex(); } catch (e) { }
             showToast('اتحفظ حضور ' + n + ' طالب');
             renderContent();
@@ -1499,10 +1574,34 @@
         }
         function ghubExamClose() { GH.exam = null; renderContent(); }
 
+        // آخر حصة سابقة للمجموعة قبل اليوم المعروض: من الحصص المحفوظة أو أي يوم اتسجل فيه حضور
+        function ghubPrevDate(g, d) {
+            const set = {};
+            ((g && g.sessions) || []).forEach(x => { const v = String(x.date || ''); if (v.length === 10) set[v] = 1; });
+            DB.get('attendance').forEach(a => {
+                if (String(a.groupId || '') !== String(g.id)) return;
+                const v = String(a.date || '');
+                if (v.length === 10) set[v] = 1;
+            });
+            const before = Object.keys(set).filter(v => v < String(d)).sort();
+            return before.length ? before[before.length - 1] : null;
+        }
+        // فتح الحصة السابقة: نفس الشاشة على تاريخها، والرجوع يرجّع للحصة الحالية
+        function ghubPrevSess(date) {
+            if (!date) return;
+            navPush();
+            GH.date = String(date);
+            GH.sess = String(date);
+            const w = new Date(String(date) + 'T00:00:00');
+            if (!isNaN(w.getTime())) GH.day = AR_DAY_NAMES[w.getDay()] || GH.day;
+            renderContent();
+            window.scrollTo(0, 0);
+        }
         function getGroupHubHTML() {
             const g = groupById(GH.gid);
             if (!g) return '<div class="p-6 text-center text-sm font-bold text-slate-500">المجموعة مش موجودة</div>';
             const d = ghubDate();
+            const prevD = ghubPrevDate(g, d);
             const stus = g.students || [];
             const tabs = GH_TABS.map(t => `<button onclick="ghubTab('${t[0]}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-black border ${GH.tab === t[0] ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">${t[1]}</button>`).join('');
 
@@ -1530,14 +1629,8 @@
                         <button onclick="ghubPullPick()" class="text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-arrow-right text-[9px] ml-1"></i>نقل من مجموعة</button>
                     </div>
                     <div id="gha-counts">${ghubAttCountsHTML()}</div>
-                    <div class="space-y-1.5 mt-2">${stus.map((st, i) => `<div class="flex items-center gap-2 bg-slate-50 rounded-xl px-2 py-1.5">
-                        <span class="w-5 text-center text-[10px] font-bold text-slate-400">${i + 1}</span>
-                        <span class="min-w-0 flex-1">
-                            <button type="button" onclick="ghubOpenStudent('${st.id}')" class="block w-full text-right text-xs font-bold text-slate-800 truncate"><span class="underline decoration-dotted decoration-slate-300">${esc(st.name)}</span></button>
-                            ${prizeBadgeHTML(g, st)}
-                        </span>
-                        <span id="gha-${st.id}" class="flex gap-1 shrink-0 w-[9.5rem]">${ghubChips(st.id)}</span>
-                    </div>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-3">مفيش طلاب</p>'}</div>
+                    <div id="gha-list" class="space-y-1.5 mt-2">${ghubAttListHTML(g, stus)}</div>
+                    <div id="gha-dirty">${ghubDirtyHTML()}</div>
                     <button onclick="ghubAttSave()" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الحضور</button>
                 </div>`;
             } else if (GH.tab === 'pay') {
@@ -1681,9 +1774,12 @@
             }
 
             return `<div class="space-y-3 pb-24">
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     <button onclick="appBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>رجوع</button>
                     <span class="text-[10px] font-bold text-slate-400">${esc(GH.day || '')}</span>
+                    ${prevD
+                        ? `<button onclick="ghubPrevSess('${prevD}')" class="px-2.5 py-1 rounded-xl text-[11px] font-black bg-white border border-slate-200 text-slate-600"><i class="fa-solid fa-backward-step text-[9px] ml-1"></i>الحصة الماضية</button>`
+                        : `<button disabled class="px-2.5 py-1 rounded-xl text-[11px] font-black bg-slate-50 border border-slate-200 text-slate-400" style="opacity:.65">مفيش حصة سابقة</button>`}
                     <input type="date" id="ghub-date" value="${esc(d)}" onchange="ghubSetDate(this.value)" class="mr-auto bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
                 </div>
                 <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm flex items-center gap-2">
@@ -1693,6 +1789,11 @@
                         <p class="text-[11px] text-slate-500 mt-0.5">${esc(homeWhen(g))} · ${grpStu(stus.length)}${g.subject ? ' · ' + esc(g.subject) : ''}</p>
                     </div>
                 </div>
+                ${String(d) !== todayISO() ? `<div class="flex items-center gap-2 rounded-2xl px-3 py-2" style="background:#fff7ed;border:1px solid #fed7aa">
+                    <i class="fa-solid fa-clock-rotate-left text-[11px]" style="color:#c2410c"></i>
+                    <p class="text-[10.5px] font-bold flex-1" style="color:#9a3412">بتشوف حصة ${esc(fmtDate(d))} — أي حفظ هيتسجل على اليوم ده</p>
+                    <button onclick="ghubSetDate('${todayISO()}')" class="shrink-0 text-[10px] font-black px-2 py-1 rounded-lg bg-white" style="color:#c2410c;border:1px solid #fed7aa">النهاردة</button>
+                </div>` : ''}
                 <div class="flex flex-wrap gap-1.5">${tabs}</div>
                 ${panel}
             </div>`;
@@ -9591,7 +9692,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-143"></script>
-    <script src="qbank.js?v=20261222v2-143"></script>
+    <script src="v2boot.js?v=20261222v2-150"></script>
+    <script src="qbank.js?v=20261222v2-150"></script>
 </body>
 </html>
