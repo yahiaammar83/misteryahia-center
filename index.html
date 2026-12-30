@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-131 -->
+    <!-- build-stamp: 20261222v2-132 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -130,7 +130,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-131"></script>
+    <script src="v2core.js?v=20261222v2-132"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -361,7 +361,135 @@
                 case 'more':
                     main.innerHTML = getMoreHTML();
                     break;
+                case 'myshare':
+                    main.innerHTML = getMyShareHTML();
+                    break;
             }
+        }
+
+
+        // =====================================================================
+        // «نصيبي» — حساب المعلم: نسبة من اللي اتحصّل فعلًا من طلاب مجموعاته
+        // المعلم بيشوف مجموعاته هو بس: مفيش إجمالي سنتر ولا معلمين تانيين ولا مصروفات.
+        // =====================================================================
+        const MSH = { ym: null };
+        function myTeacherRec() {
+            const s = (window.V2 && V2.session) ? V2.session : null;
+            if (!s) return null;
+            const ts = DB.get('teachers');
+            if (s.teacherId != null) { const t = ts.find(x => String(x.id) === String(s.teacherId)); if (t) return t; }
+            if (s.name) { const t = ts.find(x => nameKey(x.name) === nameKey(s.name)); if (t) return t; }
+            const d = String(s.phone || '').replace(/\D/g, '');
+            if (d) { const t = ts.find(x => String(x.phone || '').replace(/\D/g, '') === d); if (t) return t; }
+            return null;
+        }
+        function myGroupsOf(t) {
+            const s = (window.V2 && V2.session) ? V2.session : null;
+            const ids = (s && s.groups) ? s.groups.map(String) : [];
+            const all = gGroups();
+            if (ids.length) return all.filter(g => ids.indexOf(String(g.id)) !== -1);
+            if (t) return all.filter(g => String(g.teacherId) === String(t.id));
+            return [];
+        }
+        function mySharePct(t) {
+            const c = teacherCenterShare(t);
+            const center = (c == null) ? 30 : Number(c);
+            return { center: center, teacher: Math.round((100 - center) * 10) / 10 };
+        }
+        function myPaidFor(stu, g, ym, myGids) {
+            const pays = paymentsFor(stu, ym);
+            let sum = 0;
+            pays.forEach(f => {
+                const amt = Number(f.amount) || 0;
+                if (f.groupId != null && String(f.groupId) !== '') {
+                    if (String(f.groupId) === String(g.id)) sum += amt;
+                    return;
+                }
+                const mine = groupsOfStudent(stu).filter(x => myGids.indexOf(String(x.id)) !== -1);
+                const n = Math.max(1, mine.length);
+                if (mine.some(x => String(x.id) === String(g.id))) sum += amt / n;
+            });
+            return Math.round(sum * 100) / 100;
+        }
+        function myShareMonth(t, ym) {
+            const pct = mySharePct(t);
+            const groups = myGroupsOf(t);
+            const myGids = groups.map(g => String(g.id));
+            let totalPaid = 0;
+            const out = groups.map(g => {
+                let paid = 0;
+                const studs = [];
+                (g.students || []).forEach(entry => {
+                    const stu = entry.sid != null ? studentById(entry.sid) : resolveStudent(entry.name);
+                    if (!stu) return;
+                    const p = myPaidFor(stu, g, ym, myGids);
+                    if (p > 0) { paid += p; studs.push({ name: stu.name, paid: p, my: p * pct.teacher / 100, center: p * pct.center / 100 }); }
+                });
+                totalPaid += paid;
+                return {
+                    g: g, paid: Math.round(paid * 100) / 100,
+                    my: Math.round(paid * pct.teacher / 100 * 100) / 100,
+                    center: Math.round(paid * pct.center / 100 * 100) / 100,
+                    studs: studs.sort((a, b) => b.paid - a.paid)
+                };
+            }).filter(x => x.paid > 0 || (x.g.students || []).length);
+            return {
+                pct: pct, groups: out,
+                totalPaid: Math.round(totalPaid * 100) / 100,
+                totalMy: Math.round(totalPaid * pct.teacher / 100 * 100) / 100,
+                totalCenter: Math.round(totalPaid * pct.center / 100 * 100) / 100
+            };
+        }
+        function mshYm() { return MSH.ym || todayISO().slice(0, 7); }
+        function mshShift(n) {
+            const p = mshYm().split('-');
+            const d = new Date(Number(p[0]), Number(p[1]) - 1 + n, 1);
+            MSH.ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+            renderContent();
+        }
+        function getMyShareHTML() {
+            const t = myTeacherRec();
+            if (!t) return `<div class="space-y-3 pb-24"><div class="bg-white border border-slate-100 rounded-2xl p-5 text-center shadow-sm"><i class="fa-solid fa-user-slash text-2xl text-slate-300 mb-2"></i><p class="text-xs font-bold text-slate-600">حسابك مش مربوط بملف معلم</p><p class="text-[11px] text-slate-400 mt-1">كلّم إدارة السنتر تربط حسابك بملفك.</p></div></div>`;
+            const ym = mshYm();
+            const d = myShareMonth(t, ym);
+            const box = (a, v, cls) => `<div class="bg-white border border-slate-100 rounded-2xl p-3 text-center shadow-sm"><p class="text-[10px] font-bold text-slate-400">${a}</p><p class="text-base font-black ${cls}">${v}</p></div>`;
+            const cards = d.groups.map(x => {
+                const rows = x.studs.map(s => `<div class="flex items-center justify-between gap-2 py-1 border-t border-slate-100">
+                    <span class="text-[11px] font-bold text-slate-700 truncate">${esc(s.name)}</span>
+                    <span class="text-[10px] font-bold text-slate-400">دفع ${money(s.paid)} ج</span>
+                    <span class="text-[11px] font-black text-emerald-700">${money(s.my)} ج</span>
+                </div>`).join('');
+                return `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <div class="flex items-center justify-between gap-2">
+                        <p class="text-sm font-black text-slate-800 truncate">${esc(x.g.name)}</p>
+                        <p class="text-[10px] font-bold text-slate-400">${esc(x.g.subject || '')}</p>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5 mt-2">
+                        <div class="bg-slate-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-slate-400">المحصل</p><p class="text-xs font-black text-slate-700">${money(x.paid)} ج</p></div>
+                        <div class="bg-emerald-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-emerald-600">نصيبي</p><p class="text-xs font-black text-emerald-700">${money(x.my)} ج</p></div>
+                        <div class="bg-indigo-50 rounded-xl py-1.5 text-center"><p class="text-[9px] font-bold text-indigo-500">السنتر</p><p class="text-xs font-black text-indigo-700">${money(x.center)} ج</p></div>
+                    </div>
+                    ${rows ? `<div class="mt-2">${rows}</div>` : `<p class="text-[10px] text-slate-400 mt-2">مفيش تحصيل مسجل للمجموعة الشهر ده</p>`}
+                </div>`;
+            }).join('');
+            return `<div class="space-y-3 pb-24">
+                <div>
+                    <h2 class="text-lg font-black text-slate-800">نصيبي</h2>
+                    <p class="text-xs text-slate-400">${esc(t.name)} · نسبتي ${money(d.pct.teacher)}% · السنتر ${money(d.pct.center)}%</p>
+                </div>
+                <div class="flex items-center justify-between bg-white border border-slate-100 rounded-2xl px-2 py-1.5 shadow-sm">
+                    <button onclick="mshShift(-1)" class="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-600"><i class="fa-solid fa-chevron-right text-[11px]"></i></button>
+                    <p class="text-sm font-black text-slate-800">${esc(spYmLabel(ym))}</p>
+                    <button onclick="mshShift(1)" class="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-600"><i class="fa-solid fa-chevron-left text-[11px]"></i></button>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5">
+                    ${box('المحصل', money(d.totalPaid) + ' ج', 'text-slate-700')}
+                    ${box('نصيبي', money(d.totalMy) + ' ج', 'text-emerald-700')}
+                    ${box('نصيب السنتر', money(d.totalCenter) + ' ج', 'text-indigo-700')}
+                </div>
+                ${cards || '<p class="text-[11px] text-slate-400 text-center py-6">مفيش مجموعات مربوطة بحسابك</p>'}
+                <p class="text-[10px] text-slate-400 leading-4">الحساب على اللي اتحصّل فعلًا الشهر ده، مش على المطلوب. لو الطالب في أكتر من مجموعة، الدفعة بتتقسم بينهم.</p>
+            </div>`;
         }
 
         // --- شاشة «المزيد»: كل الشاشات اللي مش في الشريط السفلي ---
@@ -383,6 +511,7 @@
                 </div>
 
                 <div class="space-y-2">
+                    ${(window.V2 && V2.isTeacher && V2.isTeacher()) ? card('myshare', 'fa-hand-holding-dollar', 'bg-emerald-50 text-emerald-600', 'نصيبي', 'تحصيل مجموعاتي ونصيبي ونصيب السنتر') : ''}
                     ${card('attendance', 'fa-clipboard-user', 'bg-teal-50 text-teal-600', 'الحضور', 'قايمة المجموعات وسجل الحضور')}
                     ${card('groups', 'fa-layer-group', 'bg-violet-50 text-violet-600', 'مجموعات', 'المجموعات وحصصها وطلابها')}
                     ${V2.canFinance() ? card('finances', 'fa-wallet', 'bg-emerald-50 text-emerald-600', 'المالية', 'الإيرادات والمصروفات والأرباح') : ''}
@@ -5132,7 +5261,7 @@
             const sysTxt = L.kind === 'fixed' ? 'راتب ثابت شهري' + (L.salary > 0 ? ': ' + money(L.salary) + ' جنيه' : '') : 'نسبة المعلم ' + money(L.share) + '% من اشتراكات طلاب مجموعاته';
             const detail = L.kind === 'fixed'
                 ? (L.salary > 0 ? `الراتب الشهري ${money(L.salary)} جنيه` : '<span class="text-amber-600">لسه ما اتحددش الراتب الشهري. عدّل بيانات المعلم واكتب المبلغ.</span>')
-                : `اشتراكات محصلة من طلابه في الشهر ده: ${money(L.collected)} جنيه × ${money(L.share)}% = ${money(L.dueMonth)} جنيه`;
+                : `اشتراكات محصلة من طلابه في الشهر ده: ${money(L.collected)} جنيه × ${money(L.share)}% = ${money(L.dueMonth)} جنيه<br><span class="text-[10px] text-slate-400">منها ${money(L.collected * (100 - L.share) / 100)} جنيه نصيب السنتر (${money(100 - L.share)}%) · ${money(L.dueMonth)} جنيه نصيب المعلم (${money(L.share)}%)</span>`;
             const remTxt = L.remMonth > 0 ? money(L.remMonth) + ' ج' : L.remMonth < 0 ? 'زيادة ' + money(-L.remMonth) + ' ج' : '0 ج';
             const balCls = L.balance > 0 ? 'text-amber-600' : L.balance < 0 ? 'text-sky-600' : 'text-emerald-600';
             const balTxt = L.balance > 0 ? 'المتبقي له: ' + money(L.balance) + ' جنيه' : L.balance < 0 ? 'مدفوع له زيادة: ' + money(-L.balance) + ' جنيه' : 'الحساب مسدد';
@@ -9161,7 +9290,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-131"></script>
-    <script src="qbank.js?v=20261222v2-131"></script>
+    <script src="v2boot.js?v=20261222v2-132"></script>
+    <script src="qbank.js?v=20261222v2-132"></script>
 </body>
 </html>
