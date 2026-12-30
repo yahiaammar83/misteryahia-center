@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-138 -->
+    <!-- build-stamp: 20261222v2-140 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -130,7 +130,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-138"></script>
+    <script src="v2core.js?v=20261222v2-140"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1036,11 +1036,20 @@
         }
         function prizeBadgeHTML(g, st) {
             const p = prizeState(g, st);
-            if (!p) return '';
-            return `<span class="inline-flex items-center gap-1 mt-0.5">
-                <span class="text-[9px] font-black text-amber-800 bg-amber-100 border border-amber-200 rounded-md px-1.5 py-0.5">🎁 ليه جايزة</span>
-                <button onclick="event.stopPropagation();prizeClaim('${g.id}','${st.id}')" class="text-[9px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5">اتسلمت</button>
-            </span>`;
+            if (p) {
+                return `<span class="inline-flex items-center gap-1 mt-0.5">
+                    <span class="text-[9px] font-black text-amber-800 bg-amber-100 border border-amber-200 rounded-md px-1.5 py-0.5">🎁 ليه جايزة</span>
+                    <button onclick="event.stopPropagation();prizeClaim('${g.id}','${st.id}')" class="text-[9px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5">اتسلمت</button>
+                </span>`;
+            }
+            // اتسلمت قبل كده: بنوريه تاريخ التسليم وزرار تراجع (لو دُست بالغلط)
+            if (st && st.prizeAt) {
+                return `<span class="inline-flex items-center gap-1 mt-0.5">
+                    <span class="text-[9px] font-bold text-slate-500 bg-slate-100 border border-slate-200 rounded-md px-1.5 py-0.5">🎁 اتسلمت ${esc(fmtDate(st.prizeAt))}</span>
+                    <button onclick="event.stopPropagation();prizeUnclaim('${g.id}','${st.id}')" class="text-[9px] font-black text-rose-600 bg-rose-50 border border-rose-200 rounded-md px-1.5 py-0.5">تراجع</button>
+                </span>`;
+            }
+            return '';
         }
         function prizeClaim(gid, eid) {
             const gs = gGroups();
@@ -1050,7 +1059,19 @@
             if (!st) return;
             st.prizeAt = todayISO();
             DB.set('gradegroups', gs);
-            showToast('اتسجلت الجايزة · ' + todayISO().split('-').reverse().join('/'));
+            showToast('اتسجلت الجايزة · ' + todayISO().split('-').reverse().join('/') + ' · لو بالغلط دوس «تراجع»');
+            renderContent();
+        }
+        // تراجع عن تسليم الجايزة: بيمسح تاريخ التسليم ويرجّع تنبيه «ليه جايزة» زي ما كان
+        function prizeUnclaim(gid, eid) {
+            const gs = gGroups();
+            const g = gs.find(x => String(x.id) === String(gid));
+            if (!g) return;
+            const st = (g.students || []).find(x => String(x.id) === String(eid));
+            if (!st || !st.prizeAt) return;
+            delete st.prizeAt;
+            DB.set('gradegroups', gs);
+            showToast('اتلغى تسليم الجايزة — رجع تنبيهها');
             renderContent();
         }
 
@@ -1080,6 +1101,15 @@
             if (row) row.innerHTML = ghubChips(eid);
             const c = document.getElementById('gha-counts');
             if (c) c.innerHTML = ghubAttCountsHTML();
+        }
+        // الضغط على اسم الطالب في تبويب الحضور بيفتح ملفه، والرجوع بيرجع لنفس الشاشة
+        function ghubOpenStudent(eid) {
+            const g = groupById(GH.gid);
+            const entry = g ? (g.students || []).find(x => String(x.id) === String(eid)) : null;
+            if (!entry) return;
+            const sid = cellSidOf(entry);
+            if (sid == null) { showToast('الطالب ده مش مسجل في قايمة الطلاب', 'error'); return; }
+            openStudent(sid);
         }
         function ghubAttCounts() {
             const v = Object.keys(GHA.att).map(k => GHA.att[k]);
@@ -1496,7 +1526,7 @@
                     <div class="space-y-1.5 mt-2">${stus.map((st, i) => `<div class="flex items-center gap-2 bg-slate-50 rounded-xl px-2 py-1.5">
                         <span class="w-5 text-center text-[10px] font-bold text-slate-400">${i + 1}</span>
                         <span class="min-w-0 flex-1">
-                            <span class="block text-xs font-bold text-slate-800 truncate">${esc(st.name)}</span>
+                            <button type="button" onclick="ghubOpenStudent('${st.id}')" class="block w-full text-right text-xs font-bold text-slate-800 truncate"><span class="underline decoration-dotted decoration-slate-300">${esc(st.name)}</span></button>
                             ${prizeBadgeHTML(g, st)}
                         </span>
                         <span id="gha-${st.id}" class="flex gap-1 shrink-0 w-[9.5rem]">${ghubChips(st.id)}</span>
@@ -9387,7 +9417,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-138"></script>
-    <script src="qbank.js?v=20261222v2-138"></script>
+    <script src="v2boot.js?v=20261222v2-140"></script>
+    <script src="qbank.js?v=20261222v2-140"></script>
 </body>
 </html>
