@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-140 -->
+    <!-- build-stamp: 20261222v2-143 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -72,22 +72,26 @@
         </main>
 
         <!-- Bottom Navigation Bar (App Style) -->
-        <nav id="tabbar" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-100 px-3 pt-2 flex items-stretch justify-between shadow-[0_-4px_16px_rgba(15,23,42,0.08)] z-40" style="padding-bottom:max(0.5rem, env(safe-area-inset-bottom));">
-            <button onclick="switchTab('dashboard')" id="nav-dashboard" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
-                <i class="fa-solid fa-house text-base mb-1"></i>
-                <span class="text-[11px] font-bold">الرئيسية</span>
+        <nav id="tabbar" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-100 pt-2 flex items-stretch justify-between shadow-[0_-4px_16px_rgba(15,23,42,0.08)] z-40" style="padding-bottom:max(0.5rem, env(safe-area-inset-bottom));">
+            <button onclick="switchTab('dashboard')" id="nav-dashboard" class="flex-1 min-w-0 flex flex-col items-center text-slate-400 transition-all duration-200">
+                <i class="fa-solid fa-house text-[13px] mb-1"></i>
+                <span class="text-[11px] font-bold leading-none whitespace-nowrap">الرئيسية</span>
             </button>
-            <button onclick="switchTab('grades')" id="nav-grades" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
-                <i class="fa-solid fa-star-half-stroke text-base mb-1"></i>
-                <span class="text-[11px] font-bold">الدرجات</span>
+            <button onclick="switchTab('mygroups')" id="nav-mygroups" class="flex-1 min-w-0 flex flex-col items-center text-slate-400 transition-all duration-200">
+                <i class="fa-solid fa-layer-group text-[13px] mb-1"></i>
+                <span class="text-[11px] font-bold leading-none whitespace-nowrap">مجموعاتي</span>
             </button>
-            <button onclick="switchTab('sessionpay')" id="nav-sessionpay" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
-                <i class="fa-solid fa-coins text-base mb-1"></i>
-                <span class="text-[11px] font-bold">دفع الحصص</span>
+            <button onclick="switchTab('grades')" id="nav-grades" class="flex-1 min-w-0 flex flex-col items-center text-slate-400 transition-all duration-200">
+                <i class="fa-solid fa-star-half-stroke text-[13px] mb-1"></i>
+                <span class="text-[11px] font-bold leading-none whitespace-nowrap">الدرجات</span>
             </button>
-            <button onclick="switchTab('more')" id="nav-more" class="flex-1 flex flex-col items-center text-slate-400 transition-all duration-200">
-                <i class="fa-solid fa-bars text-base mb-1"></i>
-                <span class="text-[11px] font-bold">المزيد</span>
+            <button onclick="switchTab('sessionpay')" id="nav-sessionpay" class="flex-1 min-w-0 flex flex-col items-center text-slate-400 transition-all duration-200">
+                <i class="fa-solid fa-coins text-[13px] mb-1"></i>
+                <span class="text-[11px] font-bold leading-none whitespace-nowrap">دفع الحصص</span>
+            </button>
+            <button onclick="switchTab('more')" id="nav-more" class="flex-1 min-w-0 flex flex-col items-center text-slate-400 transition-all duration-200">
+                <i class="fa-solid fa-bars text-[13px] mb-1"></i>
+                <span class="text-[11px] font-bold leading-none whitespace-nowrap">المزيد</span>
             </button>
         </nav>
     </div>
@@ -130,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-140"></script>
+    <script src="v2core.js?v=20261222v2-143"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -230,9 +234,9 @@
         // --- Navigation Switcher ---
         // الشريط السفلي فيه 5 بس: الطلاب، الحضور، الدرجات، المالية، المزيد.
         // أي شاشة تانية بتتفتح من «المزيد» وبتخلي زرار «المزيد» هو المفعّل.
-        const NAV_BAR = ['dashboard', 'grades', 'sessionpay'];
-        const NAV_ON = 'flex-1 flex flex-col items-center text-indigo-600 transition-all duration-200 transform scale-105';
-        const NAV_OFF = 'flex-1 flex flex-col items-center text-slate-400 transition-all duration-200';
+        const NAV_BAR = ['dashboard', 'mygroups', 'grades', 'sessionpay'];
+        const NAV_ON = 'flex-1 min-w-0 flex flex-col items-center text-indigo-600 transition-all duration-200 transform scale-105';
+        const NAV_OFF = 'flex-1 min-w-0 flex flex-col items-center text-slate-400 transition-all duration-200';
 
         function syncNav(tab) {
             NAV_BAR.forEach(t => {
@@ -408,6 +412,9 @@
                     break;
                 case 'students':
                     main.innerHTML = getStudentsHTML();
+                    break;
+                case 'mygroups':
+                    main.innerHTML = getMyGroupsHTML();
                     break;
                 case 'groups':
                     main.innerHTML = getGroupsHTML();
@@ -601,7 +608,7 @@
             return `<div class="space-y-3 pb-4">
                 <div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
                     <h2 class="text-lg font-black text-slate-800">المزيد</h2>
-                    <p class="text-[11px] text-slate-400 mt-1 leading-5">كل الشاشات التانية في مكان واحد. الشريط تحت فيه الرئيسية والدرجات ودفع الحصص، وتسجيل الحضور بتوصله من الرئيسية أو من جوه المجموعة.</p>
+                    <p class="text-[11px] text-slate-400 mt-1 leading-5">كل الشاشات التانية في مكان واحد. الشريط تحت فيه الرئيسية ومجموعاتي والدرجات ودفع الحصص، وتسجيل الحضور بتوصله من الرئيسية أو من جوه المجموعة.</p>
                 </div>
 
                 <div class="space-y-2">
@@ -6365,7 +6372,7 @@
         const grpStu = (n) => n === 0 ? 'مفيش طلاب' : n === 1 ? 'طالب واحد' : n === 2 ? 'طالبين' : n + ' طلاب';
         const grpSess = (n) => n === 0 ? 'مفيش حصص' : n === 1 ? 'حصة واحدة' : n === 2 ? 'حصتين' : (n <= 10 ? n + ' حصص' : n + ' حصة');
         const grpGrp = (n) => n === 0 ? 'مفيش مجموعات' : n === 1 ? 'مجموعة واحدة' : n === 2 ? 'مجموعتين' : (n <= 10 ? n + ' مجموعات' : n + ' مجموعة');
-        function grpOpen(id) { backGuardPush(); GRP.open = String(id); renderContent(); window.scrollTo(0, 0); }
+        function grpOpen(id) { backGuardPush(); navPush(); GRP.open = String(id); renderContent(); window.scrollTo(0, 0); }
         function grpBack() { GRP.open = null; renderContent(); window.scrollTo(0, 0); }
         function grpAttOpen(gid, date) { ATT.group = String(gid); openBulkAttendanceModal(date || ''); }
 
@@ -6667,6 +6674,173 @@
             `;
         }
 
+        // =====================================================================
+        // تاب «مجموعاتي»: مجموعات اللي بيدرّسها المستخدم نفسه، في الشريط السفلي.
+        // صاحب السنتر عنده شيب «مجموعاتي» / «كل المجموعات» (الافتراضي مجموعاتي)،
+        // والمعلم بيشوف مجموعاته هو بس من غير شيب.
+        // =====================================================================
+        const MYG = { scope: 'mine' };
+        const mygIsTeacher = () => !!(window.V2 && V2.isTeacher && V2.isTeacher());
+        const mygHasSession = () => !!(window.V2 && V2.session);
+        // تنضيف الاسم قبل المقارنة: نشيل «مستر/أ./د.» والتشكيل، ونوحّد الألف والياء والتاء المربوطة
+        function mygNorm(s) {
+            return String(s == null ? '' : s)
+                .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+                .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ئ/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه')
+                .replace(/مستر|ميس|أستاذ|استاذ|مهندس|دكتور/g, '')
+                .replace(/[أادم]\s*\./g, ' ')
+                .replace(/[^\p{L}\p{N}]+/gu, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+        // الربط بين الحساب واسم المعلم — بيتحفظ على الجهاز لكل حساب، فالسؤال مش بيتكرر
+        function mygAcctKey() {
+            const s = (window.V2 && V2.session) ? V2.session : null;
+            return String((s && (s.userId || s.username)) || 'guest');
+        }
+        function mygLinkAll() { try { return JSON.parse(localStorage.getItem('center_myteacher') || '{}') || {}; } catch (e) { return {}; } }
+        function mygLink() { const l = mygLinkAll()[mygAcctKey()]; return (l && (l.tid != null || l.name)) ? l : null; }
+        function mygLinkTo(tid) {
+            const nm = teacherNameById(tid) || '';
+            const all = mygLinkAll();
+            all[mygAcctKey()] = { tid: (tid == null || tid === '') ? null : String(tid), name: nm };
+            try { localStorage.setItem('center_myteacher', JSON.stringify(all)); } catch (e) { }
+            MYG.scope = 'mine';
+            renderContent();
+            window.scrollTo(0, 0);
+            try { showToast('اتربط اسمك بحسابك — مجموعاتك ظهرت'); } catch (e) { }
+        }
+        function mygUnlink() {
+            const all = mygLinkAll();
+            delete all[mygAcctKey()];
+            try { localStorage.setItem('center_myteacher', JSON.stringify(all)); } catch (e) { }
+            renderContent();
+            window.scrollTo(0, 0);
+        }
+        function mygTeacherIdOf(g) { const t = (g && g.teacherId); return (t == null || t === '') ? '' : String(t); }
+        // مجموعاته هو: معرّف المعلم لو موجود، أو الاسم بعد تنضيفه = الاسم المربوط بحسابه
+        function mygOwnerMine() {
+            const t = myTeacherRec();
+            const s = (window.V2 && V2.session) ? V2.session : null;
+            const link = mygLink();
+            const ids = {}, names = {};
+            const addId = v => { if (v != null && v !== '') ids[String(v)] = 1; };
+            const addName = v => { const n = mygNorm(v); if (n) { names[n] = 1; names[n.replace(/ /g, '')] = 1; } };
+            if (link) { addId(link.tid); addName(link.name); }
+            if (t) { addId(t.id); addName(t.name); }
+            if (s) { addId(s.teacherId); addName(s.name); addName(s.username); }
+            return gGroups().filter(g => {
+                const tid = mygTeacherIdOf(g);
+                if (!tid) return false;
+                if (ids[tid]) return true;
+                const nm = mygNorm(teacherNameById(tid));
+                return !!(nm && (names[nm] || names[nm.replace(/ /g, '')]));
+            });
+        }
+        // أسماء المعلمين اللي على المجموعات فعلًا — عشان يسأله «ده انت؟» مرة واحدة
+        function mygTeacherCandidates() {
+            const m = {};
+            gGroups().forEach(g => {
+                const tid = mygTeacherIdOf(g);
+                if (!tid) return;
+                const nm = teacherNameById(tid) || '';
+                if (!nm) return;
+                const k = mygNorm(nm) || tid;
+                if (!m[k]) m[k] = { tid: tid, name: nm, n: 0 };
+                m[k].n++;
+            });
+            return Object.keys(m).map(k => m[k]).sort((a, b) => b.n - a.n);
+        }
+        function mygMine() {
+            if (!mygHasSession()) return gGroups();          // مفيش جلسة (معاينة) — نعرض كل المجموعات
+            if (mygIsTeacher()) return myGroupsOf(myTeacherRec());
+            return mygOwnerMine();
+        }
+        function mygList() {
+            if (!mygIsTeacher() && MYG.scope === 'all') return gGroups();
+            return mygMine();
+        }
+        function mygPick(scope) {
+            MYG.scope = (scope === 'all') ? 'all' : 'mine';
+            renderContent();
+            window.scrollTo(0, 0);
+        }
+        // الشيب: اللون المتفعّل inline عشان مايتعلّقش على كلاس مش موجود في tw.css
+        function mygChip(val, label) {
+            const on = MYG.scope === val;
+            const base = 'px-3 py-1.5 rounded-full text-[11.5px] font-black transition';
+            return on
+                ? `<button onclick="mygPick('${val}')" class="${base}" style="background:#0d9488;color:#fff;border:1px solid #0d9488">${label}</button>`
+                : `<button onclick="mygPick('${val}')" class="${base} bg-white text-slate-500" style="border:1px solid #e2e8f0">${label}</button>`;
+        }
+        // سؤال مرة واحدة: «مين انت من المعلمين دول؟» — بدل ما «مجموعاتي» تطلع فاضية
+        function mygLinkCard() {
+            const cands = mygTeacherCandidates();
+            return `<div class="rounded-3xl p-4 bg-white border border-slate-200 shadow-sm">
+                <p class="text-sm font-black text-slate-800">مين انت من المعلمين دول؟</p>
+                <p class="text-[11px] text-slate-400 mt-1 leading-5">مجموعاتك متسجلة باسم معلم مختلف عن اسم حسابك. اختار اسمك مرة واحدة، وبعد كده «مجموعاتي» هيعرفك لوحده.</p>
+                <div class="mt-3 space-y-2">
+                ${cands.map(c => `<div class="flex items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2">
+                    <div class="min-w-0">
+                        <p class="text-[12.5px] font-black text-slate-800 truncate">${esc(c.name)}</p>
+                        <p class="text-[10px] font-bold text-slate-400">${grpGrp(c.n)}</p>
+                    </div>
+                    <button onclick="mygLinkTo('${esc(c.tid)}')" class="shrink-0 px-3 py-1.5 rounded-xl text-white text-[11px] font-black" style="background:#0d9488">ده أنا — اربطه بحسابي</button>
+                </div>`).join('')}
+                </div>
+            </div>`;
+        }
+        function getMyGroupsHTML() {
+            const open = GRP.open ? groupById(GRP.open) : null;
+            if (GRP.open && !open) GRP.open = null;
+            if (open) return getGroupPageHTML(open);
+            const owner = !mygIsTeacher();
+            const groups = mygList();
+            const t = mygHasSession() ? myTeacherRec() : null;
+            const link = mygLink();
+            const chips = owner ? `<div class="flex items-center gap-2">
+                    ${mygChip('mine', 'مجموعاتي')}
+                    ${mygChip('all', 'كل المجموعات')}
+                </div>` : '';
+            const linkNote = (owner && MYG.scope === 'mine' && link) ? `<div class="flex items-center justify-between gap-2 rounded-2xl bg-white border border-slate-100 px-3 py-2 shadow-sm">
+                    <p class="text-[11px] font-bold text-slate-500">مربوط باسم: <span class="text-slate-800">${esc(link.name || teacherNameById(link.tid) || '')}</span></p>
+                    <button onclick="mygUnlink()" class="text-[11px] font-black text-rose-600">تغيير</button>
+                </div>` : '';
+            const empty = owner
+                ? `<div class="rounded-3xl p-6 text-center bg-white border border-slate-200 shadow-sm">
+                        <i class="fa-solid fa-layer-group text-3xl mb-3 text-teal-500"></i>
+                        <p class="text-sm font-bold text-slate-700">${gGroups().length ? 'مفيش مجموعات مسجّلة باسمك' : 'لا توجد مجموعات بعد'}</p>
+                        <p class="text-[11px] mt-1 text-slate-400">${gGroups().length ? 'المجموعات اللي مش باسمك موجودة في «كل المجموعات».' : 'دوس على الزرار الأخضر تحت واعمل أول مجموعة.'}</p>
+                        ${gGroups().length ? `<button onclick="mygPick('all')" class="mt-3 px-4 py-2 rounded-xl text-white text-[11.5px] font-black" style="background:#0d9488">شوف كل المجموعات</button>` : ''}
+                    </div>`
+                : `<div class="rounded-3xl p-6 text-center bg-white border border-slate-200 shadow-sm">
+                        <i class="fa-solid fa-user-slash text-3xl mb-3 text-slate-300"></i>
+                        <p class="text-sm font-bold text-slate-700">${t ? 'مفيش مجموعات عليك' : 'حسابك مش مربوط بملف معلم'}</p>
+                        <p class="text-[11px] mt-1 text-slate-400">${t ? 'كلّم إدارة السنتر تحطك على مجموعاتك.' : 'كلّم إدارة السنتر تربط حسابك بملفك.'}</p>
+                    </div>`;
+            let body;
+            if (groups.length) body = groups.map((g, i) => grpDarkCard(g, i)).join('');
+            else if (owner && MYG.scope === 'mine' && !link && mygTeacherCandidates().length) body = mygLinkCard();
+            else body = empty;
+            return `
+                <div class="space-y-3 pb-24">
+                    <div class="flex justify-between items-center gap-2">
+                        <div class="min-w-0">
+                            <h2 class="text-lg font-black text-slate-800">مجموعاتي</h2>
+                            <p class="text-xs text-slate-400 leading-5">${groups.length ? grpGrp(groups.length) + ' · ' : ''}دوس على المجموعة تشوف طلابها وحضورها وحصص الشهر ومدفوعاتها</p>
+                        </div>
+                    </div>
+                    ${chips}
+                    ${linkNote}
+                    ${body}
+                    ${owner ? `<button onclick="openNewGroupModal()" aria-label="أضف مجموعة" class="fixed z-40 w-14 h-14 rounded-full shadow-xl flex items-center justify-center active:scale-95 transition"
+                        style="left:18px;bottom:calc(96px + env(safe-area-inset-bottom));background:#14b8a6;box-shadow:0 10px 24px rgba(20,184,166,0.45)">
+                        <i class="fa-solid fa-plus text-xl" style="color:#fff"></i>
+                    </button>` : ''}
+                </div>
+            `;
+        }
+
         function getGroupsHTML() {
             const groups = gGroups();
             const open = GRP.open ? groupById(GRP.open) : null;
@@ -6928,7 +7102,7 @@
 
             return `
                 <div class="space-y-4 pb-4">
-                    <button onclick="grpBack()" class="flex items-center gap-1.5 text-xs font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px]"></i> كل المجموعات</button>
+                    <button onclick="grpBack()" class="flex items-center gap-1.5 text-xs font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px]"></i> ${currentTab === 'mygroups' ? 'مجموعاتي' : 'كل المجموعات'}</button>
 
                     <div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm" style="border-top:3px solid ${groupColor(g)}">
                         <div class="flex justify-between items-start gap-2">
@@ -9417,7 +9591,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-140"></script>
-    <script src="qbank.js?v=20261222v2-140"></script>
+    <script src="v2boot.js?v=20261222v2-143"></script>
+    <script src="qbank.js?v=20261222v2-143"></script>
 </body>
 </html>
