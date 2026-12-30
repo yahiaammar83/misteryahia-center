@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-124 -->
+    <!-- build-stamp: 20261222v2-125 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -58,7 +58,7 @@
         </header>
 
         <!-- Dynamic Main Content Area -->
-        <main class="flex-1 p-4 overflow-y-auto" id="main-content">
+        <main class="flex-1 p-4 overflow-y-auto flex flex-col" id="main-content">
             <!-- Content will be injected dynamically via JS -->
         </main>
 
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-124"></script>
+    <script src="v2core.js?v=20261222v2-125"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -612,27 +612,29 @@
         }
 
         // ---------- ١) الرئيسية: أيام الأسبوع ----------
+        // أيام الرئيسية: من غير الجمعة (٦ أيام بس)
+        const HOME_DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
         function getDashboardHTML() {
             const today = todayDayName();
             const all = gGroups();
-            const rows = ATT_WEEK.map(day => {
+            const rows = HOME_DAYS.map(day => {
                 const gs = all.filter(g => (g.days || []).indexOf(day) !== -1);
                 const subs = daySubjectsOf(gs).length;
                 const on = day === today;
-                return `<button onclick="homeOpenDay('${day}')" class="w-full text-right rounded-2xl p-3.5 shadow-sm border flex items-center gap-3 ${on ? 'bg-gradient-to-br from-indigo-600 to-violet-700 text-white border-transparent' : 'bg-white border-slate-100'}">
+                return `<button onclick="homeOpenDay('${day}')" class="w-full text-right rounded-2xl px-4 py-2 shadow-sm border flex items-center gap-3 flex-1 min-h-[64px] ${on ? 'bg-gradient-to-br from-indigo-600 to-violet-700 text-white border-transparent' : 'bg-white border-slate-100'}">
                     <div class="min-w-0 flex-1">
-                        <p class="text-sm font-black ${on ? '' : 'text-slate-800'}">${day}${on ? ' · النهاردة' : ''}</p>
-                        <p class="text-[11px] mt-0.5 ${on ? 'text-white/85' : 'text-slate-500'}">${gs.length ? gs.length + ' حصة · ' + subs + ' مادة' : 'مفيش حصص'}</p>
+                        <p class="text-base font-black ${on ? '' : 'text-slate-800'}">${day}${on ? ' · النهاردة' : ''}</p>
+                        <p class="text-xs mt-0.5 ${on ? 'text-white/85' : 'text-slate-500'}">${gs.length ? gs.length + ' حصة · ' + subs + ' مادة' : 'مفيش حصص'}</p>
                     </div>
-                    <i class="fa-solid fa-chevron-left text-[11px] ${on ? 'text-white/70' : 'text-slate-300'}"></i>
+                    <i class="fa-solid fa-chevron-left text-xs ${on ? 'text-white/70' : 'text-slate-300'}"></i>
                 </button>`;
             }).join('');
-            return `<div class="space-y-2 pb-24">
-                <div class="mb-1">
+            return `<div class="flex-1 flex flex-col min-h-0">
+                <div class="mb-2">
                     <h2 class="text-lg font-black text-slate-800">أيام الأسبوع</h2>
                     <p class="text-xs text-slate-400">${esc(today)} · ${esc(fmtDate(dayDateISO(today)))} · دوس على اليوم تشوف مواده</p>
                 </div>
-                ${rows}
+                <div class="flex-1 flex flex-col gap-2 min-h-0">${rows}</div>
             </div>`;
         }
 
@@ -8822,7 +8824,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-124"></script>
-    <script src="qbank.js?v=20261222v2-124"></script>
+    <script src="v2boot.js?v=20261222v2-125"></script>
+    <script src="qbank.js?v=20261222v2-125"></script>
 </body>
 </html>
