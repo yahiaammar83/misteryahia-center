@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-152 -->
+    <!-- build-stamp: 20261222v2-153 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-152"></script>
+    <script src="v2core.js?v=20261222v2-153"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -746,6 +746,16 @@
             const dd = String(d.getDate()).padStart(2, '0');
             return d.getFullYear() + '-' + mm + '-' + dd;
         }
+        // تاريخ شاشة اليوم: تاريخ التنقل لو بيخص نفس اليوم، وإلا يوم الشاشة نفسه.
+        // (تاريخ قديم سايب من شاشة تانية كان بيخلي البادج يقول «لسه» وهو متحفظ)
+        function dayScreenDate(day) {
+            const d = GH.date ? String(GH.date) : '';
+            if (d.length === 10) {
+                const w = new Date(d + 'T00:00:00');
+                if (!isNaN(w.getTime()) && AR_DAY_NAMES[w.getDay()] === day) return d;
+            }
+            return dayDateISO(day);
+        }
         function dayGroupsOf(day) {
             return gGroups().filter(g => (g.days || []).indexOf(String(day)) !== -1)
                 .sort((a, b) => String(a.start || '99:99').localeCompare(String(b.start || '99:99')) || arCmp(a.name, b.name));
@@ -908,7 +918,7 @@
             const head = `<div class="flex items-center gap-2">
                 <button onclick="appBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>الأيام</button>
                 <span class="text-[10px] font-bold text-slate-400">تاريخ الحصة</span>
-                <input type="date" id="ghub-date" value="${esc(GH.date || dayDateISO(day))}" onchange="ghubSetDate(this.value)" class="mr-auto bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
+                <input type="date" id="ghub-date" value="${esc(dayScreenDate(day))}" onchange="ghubSetDate(this.value)" class="mr-auto bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
             </div>
             <div><h2 class="text-lg font-black text-slate-800">${esc(day)}</h2>
             <p class="text-xs text-slate-400">${subs.length ? subs.length + ' مادة · ' + gs.length + ' حصة' : 'مفيش حصص في اليوم ده'}</p></div>`;
@@ -945,7 +955,7 @@
             <div><h2 class="text-lg font-black text-slate-800">${esc(sb ? sb.name : 'مادة')}</h2>
             <p class="text-xs text-slate-400">${sb ? sb.groups.length + ' مجموعة يوم ' + esc(day) : 'مفيش مجموعات'}</p></div>`;
             if (!sb) return `<div class="space-y-3 pb-24">${head}</div>`;
-            const d = dayDateISO(day); // بادج «اتحفظ/لسه» بيقرأ يوم الشاشة نفسه مش تاريخ التنقل العام
+            const d = dayScreenDate(day); // بادج «اتحفظ/لسه» بيقرأ يوم الشاشة نفسه مش تاريخ قديم سايب
             const rows = sb.groups.map(g => {
                 const att = ghubAtt(g, d);
                 const done = att.saved > 0;
@@ -9850,7 +9860,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-152"></script>
-    <script src="qbank.js?v=20261222v2-152"></script>
+    <script src="v2boot.js?v=20261222v2-153"></script>
+    <script src="qbank.js?v=20261222v2-153"></script>
 </body>
 </html>
