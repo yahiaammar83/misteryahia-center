@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-112 -->
+    <!-- build-stamp: 20261222v2-114 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-112"></script>
+    <script src="v2core.js?v=20261222v2-114"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -473,7 +473,8 @@
             ['pay', 'الدفع'],
             ['notes', 'ملاحظات الحصة'],
             ['rank', 'ترتيب الطلاب'],
-            ['pct', 'نسبة الحضور']
+            ['pct', 'نسبة الحضور'],
+            ['month', 'حصص الشهر']
         ];
 
         // تاريخ اليوم المختار جوه الأسبوع الحالي (السبت أول يوم)
@@ -514,6 +515,94 @@
         function ghubPctSet(v) { GH.pct = (v === 'all') ? 'all' : 'month'; renderContent(); }
         function ghubTab(t) { GH.tab = t; renderContent(); window.scrollTo(0, 0); }
         function ghubDate() { return GH.date || todayISO(); }
+        // ===== حصص الشهر: نفس سجل الحصص الموجود (grpMonthDates) =====
+        function ghubYm() { return GH.ym || todayISO().slice(0, 7); }
+        function ghubYmShift(n) {
+            const p = ghubYm().split('-');
+            const d = new Date(Number(p[0]), Number(p[1]) - 1 + n, 1);
+            GH.ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+            GH.sess = null;
+            renderContent();
+        }
+        function ghubOpenSess(date) {
+            GH.date = String(date); GH.sess = String(date);
+            renderContent(); window.scrollTo(0, 0);
+        }
+        function ghubSessBack() { GH.sess = null; renderContent(); }
+        function ghubSessRow(g, x, stus) {
+            const s = (g.sessions || []).find(z => String(z.id) === String(x.sid)) || null;
+            const a = ghubAtt(g, x.date);
+            let nT = 0, nV = 0;
+            if (s) stus.forEach(st => { if (getCell(g, s, st, 't') !== '') nT++; if (getCell(g, s, st, 'v') !== '') nV++; });
+            const bits = [];
+            if (a.saved) bits.push('حضور ' + a.pr + '/' + a.saved);
+            if (nT || nV) bits.push('درجات ' + nT + 'ت · ' + nV + 'و');
+            if (s && s.exam) bits.push('★ ' + ghubExamName(s));
+            if (s && s.note) bits.push('ملاحظة');
+            return `<button onclick="ghubOpenSess('${x.date}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl px-3 py-2.5 shadow-sm flex items-center gap-2">
+                <span class="min-w-0 flex-1">
+                    <span class="block text-[12px] font-black text-slate-800">${esc(grpSessDay(x.date))} ${esc(fmtDate(x.date))}${x.today ? ' · النهاردة' : ''}</span>
+                    <span class="block text-[10px] text-slate-500 mt-0.5 truncate">${bits.length ? esc(bits.join(' · ')) : 'مفيش حاجة متسجلة'}</span>
+                </span>
+                <i class="fa-solid fa-chevron-left text-[10px] text-slate-300"></i>
+            </button>`;
+        }
+        function ghubSessDetail(g, d, stus) {
+            const s = sessFindSession(g, d);
+            const a = ghubAtt(g, d);
+            let nT = 0, nV = 0;
+            const rows = stus.map((st, i) => {
+                const t = s ? getCell(g, s, st, 't') : '';
+                const v = s ? getCell(g, s, st, 'v') : '';
+                if (t !== '') nT++;
+                if (v !== '') nV++;
+                const show = (x) => x === '' || x == null ? '·' : (x === MARKS.ABS ? 'غ' : x === MARKS.X ? 'X' : x === MARKS.OTHER ? '⟵' : esc(String(x)));
+                return `<tr class="border-t border-slate-100"><td class="py-1.5 text-[11px] font-bold text-slate-800">${esc(st.name)}</td>
+                    <td class="py-1.5 text-center text-[11px] font-black text-emerald-700">${show(t)}</td>
+                    <td class="py-1.5 text-center text-[11px] font-black text-indigo-700">${show(v)}</td></tr>`;
+            }).join('');
+            const ex = s && s.exam ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3">
+                <div class="flex items-center justify-between">
+                    <p class="text-[11px] font-black text-amber-900">★ ${esc(ghubExamName(s))} · من ${sessMax(g, s, 'm')}</p>
+                    <button onclick="GH.exam='${s.id}'; ghubTab('grades')" class="text-[10px] font-black text-amber-700 bg-white border border-amber-200 px-2 py-1 rounded-lg">افتح الدرجات</button>
+                </div>
+                <p class="text-[10px] text-amber-700 mt-1">${stus.filter(st => getCell(g, s, st, 'm') !== '').length} طالب ليهم درجة</p>
+            </div>` : '';
+            return `<div class="space-y-2">
+                <div class="flex items-center gap-2">
+                    <button onclick="ghubSessBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>حصص الشهر</button>
+                    <span class="text-[10px] font-bold text-slate-400">${esc(grpSessDay(d))} · ${esc(fmtDate(d))}</span>
+                </div>
+                <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <p class="text-[11px] font-black text-slate-500 mb-2">الحضور</p>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <div class="bg-emerald-50 rounded-xl py-2 text-center"><p class="text-[9px] font-bold text-emerald-600">حاضر</p><p class="text-base font-black text-emerald-700">${a.pr}</p></div>
+                        <div class="bg-amber-50 rounded-xl py-2 text-center"><p class="text-[9px] font-bold text-amber-600">متأخر</p><p class="text-base font-black text-amber-700">${a.lt}</p></div>
+                        <div class="bg-rose-50 rounded-xl py-2 text-center"><p class="text-[9px] font-bold text-rose-600">غايب</p><p class="text-base font-black text-rose-700">${a.ab}</p></div>
+                    </div>
+                    <div class="flex gap-1.5 mt-2">
+                        <button onclick="ghubTab('att')" class="flex-1 bg-slate-50 border border-slate-200 text-slate-600 py-2 rounded-xl text-[11px] font-black">عدّل الحضور</button>
+                        <button onclick="ghubTab('grades')" class="flex-1 bg-slate-50 border border-slate-200 text-slate-600 py-2 rounded-xl text-[11px] font-black">عدّل الدرجات</button>
+                    </div>
+                </div>
+                ${ex}
+                <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <div class="flex items-center justify-between mb-1">
+                        <p class="text-[11px] font-black text-slate-500">الدرجات</p>
+                        <p class="text-[10px] font-bold text-slate-400">تسميع ${nT} · واجب ${nV}</p>
+                    </div>
+                    <table class="w-full text-right"><thead><tr class="text-[10px] text-slate-400 font-bold"><th class="pb-1">الطالب</th><th class="pb-1 text-center">تسميع</th><th class="pb-1 text-center">واجب</th></tr></thead>
+                    <tbody>${rows || '<tr><td colspan="3" class="py-2 text-center text-[11px] text-slate-400">مفيش طلاب</td></tr>'}</tbody></table>
+                </div>
+                <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                    <div class="flex items-center justify-between mb-1">
+                        <p class="text-[11px] font-black text-slate-500">ملاحظة الحصة</p>
+                        <button onclick="ghubTab('notes')" class="text-[10px] font-black text-indigo-700">تعديل</button>
+                    </div>
+                    <p class="text-[11px] text-slate-700 leading-6">${s && s.note ? esc(s.note) : 'مفيش ملاحظة على الحصة دي'}</p>
+                </div>
+            </div>`;
+        }
 
         // ---------- ١) الرئيسية: أيام الأسبوع ----------
         function getDashboardHTML() {
@@ -911,7 +1000,7 @@
             if (!g) return '<div class="p-6 text-center text-sm font-bold text-slate-500">المجموعة مش موجودة</div>';
             const d = ghubDate();
             const stus = g.students || [];
-            const tabs = GH_TABS.map(t => `<button onclick="ghubTab('${t[0]}')" class="shrink-0 px-3 py-2 rounded-xl text-[11px] font-black border ${GH.tab === t[0] ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">${t[1]}</button>`).join('');
+            const tabs = GH_TABS.map(t => `<button onclick="ghubTab('${t[0]}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-black border ${GH.tab === t[0] ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">${t[1]}</button>`).join('');
 
             let panel = '';
             if (GH.tab === 'students') {
@@ -1036,6 +1125,22 @@
                     <div class="space-y-1.5">${exList}</div>
                     ${examPanel}
                 </div>`;
+            } else if (GH.tab === 'month') {
+                if (GH.sess) {
+                    panel = ghubSessDetail(g, GH.sess, stus);
+                } else {
+                    const ym = ghubYm();
+                    const list = grpMonthDates(g, ym).slice().reverse();
+                    panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
+                        <div class="flex items-center justify-between">
+                            <button onclick="ghubYmShift(-1)" class="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-600"><i class="fa-solid fa-chevron-right text-[11px]"></i></button>
+                            <p class="text-sm font-black text-slate-800">${esc(spYmLabel(ym))}</p>
+                            <button onclick="ghubYmShift(1)" class="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-600"><i class="fa-solid fa-chevron-left text-[11px]"></i></button>
+                        </div>
+                        <p class="text-center text-[10px] text-slate-400 mt-1">${grpSess(list.length)} في الشهر</p>
+                    </div>
+                    <div class="space-y-1.5 mt-2">${list.map(x => ghubSessRow(g, x, stus)).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش حصص في الشهر ده</p>'}</div>`;
+                }
             } else if (GH.tab === 'rank') {
                 panel = ptsSectionHTML(g);
             } else if (GH.tab === 'pct') {
@@ -1071,7 +1176,7 @@
                         <p class="text-[11px] text-slate-500 mt-0.5">${esc(homeWhen(g))} · ${grpStu(stus.length)}${g.subject ? ' · ' + esc(g.subject) : ''}</p>
                     </div>
                 </div>
-                <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">${tabs}</div>
+                <div class="flex flex-wrap gap-1.5">${tabs}</div>
                 ${panel}
             </div>`;
         }
@@ -8468,7 +8573,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-112"></script>
-    <script src="qbank.js?v=20261222v2-112"></script>
+    <script src="v2boot.js?v=20261222v2-114"></script>
+    <script src="qbank.js?v=20261222v2-114"></script>
 </body>
 </html>
