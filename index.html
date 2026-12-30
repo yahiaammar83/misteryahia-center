@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-150 -->
+    <!-- build-stamp: 20261222v2-152 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-150"></script>
+    <script src="v2core.js?v=20261222v2-152"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1983,7 +1983,8 @@
                 <form onsubmit="saveStudent(event)" class="space-y-3">
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">اسم الطالب الرباعي</label>
-                        <input type="text" id="s-name" required value="${esc(ADD.name)}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs outline-none focus:border-indigo-500">
+                        <input type="text" id="s-name" required value="${esc(ADD.name)}" oninput="dupCheck()" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs outline-none focus:border-indigo-500">
+                        <div id="s-dup" class="mt-2 space-y-2"></div>
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">المرحلة الدراسية</label>
@@ -2018,6 +2019,7 @@
             `;
             modal.classList.remove('hidden');
             requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('modal-content').classList.remove('translate-y-full')));
+            try { dupCheck(); } catch (e) {}
         }
 
         function saveStudent(e) {
@@ -2051,6 +2053,52 @@
             closeModal();
             renderContent();
             showToast('تمت إضافة الطالب بنجاح');
+        }
+
+        // ===== تنبيه الاسم المكرر: بيقارن، بيشرح، وبيسيب القرار للمستخدم =====
+        const DUP = { ack: '' };
+        function dupDismiss() {
+            const inp = document.getElementById('s-name');
+            DUP.ack = nameNormKey(inp ? inp.value : '');
+            const box = document.getElementById('s-dup');
+            if (box) box.innerHTML = '';
+        }
+        function dupOpenStudent(sid) {
+            closeModal();
+            if (sid == null) { showToast('الطالب ده مش مسجل في قايمة الطلاب', 'error'); return; }
+            openStudent(sid);
+        }
+        function dupOpenGroup(gid) { closeModal(); openGroupRoster(gid); }
+        function dupCheck() {
+            const box = document.getElementById('s-dup');
+            const inp = document.getElementById('s-name');
+            if (!box || !inp) return;
+            const v = inp.value;
+            if (DUP.ack && DUP.ack === nameNormKey(v)) { box.innerHTML = ''; return; }
+            DUP.ack = '';
+            const r = dupScan(v);
+            if (!r.exact.length && !r.near.length) { box.innerHTML = ''; return; }
+            let html = '';
+            if (r.exact.length) {
+                const e0 = r.exact[0];
+                const where = (e0.groups && e0.groups.length) ? e0.groups.join('، ') : (e0.grade || '');
+                const at = e0.at && Number(e0.at) > 1e12 ? nameAddedText(Number(e0.at)) : '';
+                const open = e0.sid != null
+                    ? `<button type="button" onclick="dupOpenStudent('${esc(String(e0.sid))}')" class="flex-1 bg-rose-600 text-white rounded-lg py-2 text-[11px] font-bold">افتح ملفه</button>`
+                    : (e0.gid != null ? `<button type="button" onclick="dupOpenGroup('${esc(String(e0.gid))}')" class="flex-1 bg-rose-600 text-white rounded-lg py-2 text-[11px] font-bold">افتح المجموعة</button>` : '');
+                html += `<div class="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                    <p class="text-[11px] font-black text-rose-700">⚠ الاسم ده موجود بالفعل</p>
+                    <p class="text-[11px] text-rose-700 mt-1 leading-5"><b>${esc(e0.name)}</b>${where ? ' · ' + esc(where) : ''}${at ? ' · اتضاف ' + esc(at) : ''}</p>
+                    <div class="flex gap-2 mt-2">${open}<button type="button" onclick="dupDismiss()" class="flex-1 bg-white border border-rose-200 text-rose-700 rounded-lg py-2 text-[11px] font-bold">أضفه برغم كده</button></div>
+                </div>`;
+            }
+            if (r.near.length) {
+                const n0 = r.near[0];
+                html += `<div class="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    <p class="text-[11px] font-bold text-amber-800 leading-5">فيه اسم قريب جدًا: <b>${esc(n0.name)}</b>${(n0.groups && n0.groups.length) ? ' · ' + esc(n0.groups.join('، ')) : ''} — متأكد إنه مش هو؟</p>
+                </div>`;
+            }
+            box.innerHTML = html;
         }
 
         // Asks «متأكد؟» in a small modal before removing a student or a teacher.
@@ -7555,12 +7603,16 @@
                 </div>
                 ${addable.length ? `<label class="${lblCls}">إضافة من الطلاب المسجلين</label>
                 <div class="max-h-40 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100 mb-3">
-                    ${addable.map(s => `<label class="flex items-center gap-2 px-3 py-2 text-xs font-bold text-slate-700"><input type="checkbox" class="gr-add" value="${esc(s.name)}"> <span class="flex-1">${esc(s.name)}</span></label>`).join('')}
+                    ${addable.map(s => {
+                        const other = groupsOfStudentName(s.name).filter(x => x !== g.name);
+                        return `<label class="flex items-start gap-2 px-3 py-2 text-xs font-bold text-slate-700"><input type="checkbox" class="gr-add" value="${esc(s.name)}" style="margin-top:3px"> <span class="flex-1"><span class="block">${esc(s.name)}</span>${other.length ? `<span class="block text-[10px] font-normal text-amber-700 mt-0.5">موجود في: ${esc(other.join('، '))} — ده مش تكرار، ممكن يكون في أكتر من مجموعة</span>` : ''}</span></label>`;
+                    }).join('')}
                 </div>
                 <button onclick="grpAddPicked()" class="w-full mb-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">إضافة المحدد للمجموعة</button>` : ''}
                 <form onsubmit="grpAddTyped(event)" class="space-y-2">
                     <label class="${lblCls}">أو أسماء جديدة (اسم في كل سطر)</label>
-                    <textarea id="gr-names" rows="3" class="${inputCls}"></textarea>
+                    <textarea id="gr-names" rows="3" class="${inputCls}" oninput="grDupCheck()"></textarea>
+                    <div id="gr-dup" class="space-y-1.5"></div>
                     <button type="submit" class="w-full bg-slate-800 text-white py-2.5 rounded-xl text-xs font-bold">إضافة الأسماء</button>
                 </form>
                 <div class="grid grid-cols-2 gap-2 mt-3">
@@ -7579,6 +7631,35 @@
             picked.forEach((n, i) => { if (!have.has(nameKey(n))) { have.add(nameKey(n)); g.students.push({ id: uid() + '-' + i, name: n, sid: sidFor(n) }); } });
             lsSet('gradegroups', groups);
             renderContent(); openGroupRoster(g.id); showToast('تمت إضافة الطلاب');
+        }
+
+        // تنبيه حي لأسماء بتتكتب في «إضافة أسماء جديدة» جوه المجموعة
+        function grDupCheck() {
+            const box = document.getElementById('gr-dup');
+            const ta = document.getElementById('gr-names');
+            const g = groupById(GS.gid);
+            if (!box || !ta || !g) return;
+            const names = parseNames(ta.value);
+            if (!names.length) { box.innerHTML = ''; return; }
+            const mine = new Set((g.students || []).map(x => nameNormKey(x.name)));
+            const rows = [];
+            names.forEach(n => {
+                const k = nameNormKey(n);
+                if (k.replace(/\s/g, '').length < 3) return;
+                if (mine.has(k)) { rows.push({ t: 'in', n }); return; }
+                const r = dupScan(n);
+                if (r.exact.length) rows.push({ t: 'dup', n, e0: r.exact[0] });
+                else if (r.near.length) rows.push({ t: 'near', n, e0: r.near[0] });
+            });
+            if (!rows.length) { box.innerHTML = ''; return; }
+            box.innerHTML = rows.map(r => {
+                if (r.t === 'in') return `<p class="text-[11px] font-bold text-slate-500">• ${esc(r.n)}: موجود في المجموعة دي أصلاً.</p>`;
+                if (r.t === 'dup') {
+                    const other = (r.e0.groups || []).filter(x => x !== g.name);
+                    return `<p class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 leading-5">${esc(r.n)}: الاسم ده مسجل عندك بالفعل${other.length ? ' في ' + esc(other.join('، ')) : ''} — ده مش تكرار، هيتضاف للمجموعة دي كمان.</p>`;
+                }
+                return `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 leading-5">فيه اسم قريب جدًا: ${esc(r.e0.name)} — متأكد إنه مش هو؟</p>`;
+            }).join('');
         }
 
         function grpAddTyped(e) {
@@ -9360,6 +9441,83 @@
         const gradeOptions = ['الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس', 'الصف السادس'];
         const nameKey = (t) => String(t == null ? '' : t).replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ـ/g, '').replace(/\s+/g, ' ').trim();
 
+        // ===== تنبيه الاسم اللي موجود قبل كده =====
+        // المقارنة بعد التنظيف: تشكيل، أ/إ/آ→ا، ى→ي، ة→ه، «عبد ال» = «عبدال»، ومسافات زيادة.
+        function nameNorm(s) {
+            return String(s == null ? '' : s)
+                .replace(/[\u064B-\u0652\u0670]/g, '')
+                .replace(/\u0640/g, '')
+                .replace(/[إأآٱ]/g, 'ا')
+                .replace(/ى/g, 'ي')
+                .replace(/ة/g, 'ه')
+                .replace(/عبد\s+ال/g, 'عبدال')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+        function nameNormKey(s) { return nameNorm(s).toLowerCase(); }
+        function nameDist(a, b) {
+            const A = String(a), B = String(b);
+            if (A === B) return 0;
+            if (!A.length) return B.length;
+            if (!B.length) return A.length;
+            let prev = [];
+            for (let j = 0; j <= B.length; j++) prev[j] = j;
+            for (let i = 1; i <= A.length; i++) {
+                const cur = [i];
+                for (let j = 1; j <= B.length; j++) {
+                    cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1));
+                }
+                prev = cur;
+            }
+            return prev[B.length];
+        }
+        // قريب جدًا: مش مطابق بالحرف، بس أول كلمتين زي بعض أو الفرق حرفين على الأكتر
+        function nameClose(a, b) {
+            const A = nameNormKey(a), B = nameNormKey(b);
+            if (!A || !B || A === B) return false;
+            if (Math.min(A.length, B.length) < 4) return false;
+            const ta = A.split(' '), tb = B.split(' ');
+            if (ta[0] === tb[0] && ta.length > 1 && tb.length > 1 && ta[1] === tb[1]) return true;
+            return nameDist(A, B) <= 2;
+        }
+        function groupsOfStudentName(name) {
+            const k = nameNormKey(name);
+            return gGroups().filter(g => (g.students || []).some(st => nameNormKey(st.name) === k)).map(g => g.name);
+        }
+        function nameAddedText(ts) {
+            const d = new Date(Number(ts));
+            if (isNaN(d.getTime())) return '';
+            return d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear();
+        }
+        // بيرجع {exact:[...], near:[...]} — بالطلاب المسجلين وكمان أعضاء المجموعات
+        function dupScan(rawName) {
+            const q = nameNormKey(rawName);
+            const res = { exact: [], near: [] };
+            if (q.replace(/\s/g, '').length < 3) return res;
+            DB.get('students').forEach(s => {
+                const k = nameNormKey(s.name);
+                if (!k) return;
+                if (k === q) res.exact.push({ kind: 'student', sid: s.id, name: s.name, grade: s.grade, groups: groupsOfStudentName(s.name), at: s.createdAt || s.id });
+                else if (nameClose(s.name, rawName)) res.near.push({ kind: 'student', sid: s.id, name: s.name, grade: s.grade, groups: groupsOfStudentName(s.name) });
+            });
+            const byName = {};
+            gGroups().forEach(g => (g.students || []).forEach(m => {
+                const k = nameNormKey(m.name);
+                if (!k) return;
+                byName[k] = byName[k] || { name: m.name, groups: [], sid: m.sid != null ? m.sid : null, gid: g.id };
+                if (byName[k].groups.indexOf(g.name) === -1) byName[k].groups.push(g.name);
+            }));
+            Object.keys(byName).forEach(k => {
+                const m = byName[k];
+                if (k === q) {
+                    if (!res.exact.some(x => nameNormKey(x.name) === k)) res.exact.push({ kind: 'member', sid: m.sid, name: m.name, groups: m.groups, gid: m.gid });
+                } else if (nameClose(m.name, rawName)) {
+                    if (!res.near.some(x => nameNormKey(x.name) === k)) res.near.push({ kind: 'member', sid: m.sid, name: m.name, groups: m.groups });
+                }
+            });
+            return res;
+        }
+
         function bulkFreshNames() {
             const el = document.getElementById('bulk-names');
             if (!el) return { names: [], dups: 0 };
@@ -9692,7 +9850,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-150"></script>
-    <script src="qbank.js?v=20261222v2-150"></script>
+    <script src="v2boot.js?v=20261222v2-152"></script>
+    <script src="qbank.js?v=20261222v2-152"></script>
 </body>
 </html>
