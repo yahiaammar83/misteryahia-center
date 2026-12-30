@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-126 -->
+    <!-- build-stamp: 20261222v2-127 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-126"></script>
+    <script src="v2core.js?v=20261222v2-127"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -744,7 +744,15 @@
         function ghubMovePick() {
             SS.gid = String(GH.gid); SS.date = ghubDate();
             SS.att = {}; SS.t = {}; SS.v = {}; SS.m = {};
+            SS.hubPull = false;
             sessMovePick();
+        }
+        // الاتجاه التاني: طالب من مجموعة تانية يجي للمجموعة المفتوحة
+        function ghubPullPick() {
+            SS.gid = String(GH.gid); SS.date = ghubDate();
+            SS.att = {}; SS.t = {}; SS.v = {}; SS.m = {};
+            SS.hubPull = true;
+            sessPullOpen();
         }
         function ghubBulkPay() {
             SP.gid = String(GH.gid); SP.ym = spYmNow(); SP.date = null; SP.gotoGid = true;
@@ -1245,10 +1253,11 @@
                 panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
                     <div class="flex items-center justify-between mb-2">
                         <p class="text-[11px] font-black text-slate-500">${esc(fmtDate(d))}</p>
-                        <span class="flex gap-1.5">
-                            <button onclick="ghubMovePick()" class="text-[10px] font-black text-violet-700 bg-violet-50 border border-violet-100 px-2.5 py-1.5 rounded-xl">نقل طالب</button>
-                            <button onclick="ghubAttAll('حاضر')" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl">الكل حاضر</button>
-                        </span>
+                        <button onclick="ghubAttAll('حاضر')" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl">الكل حاضر</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5 mb-2">
+                        <button onclick="ghubMovePick()" class="text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-arrow-left text-[9px] ml-1"></i>نقل إلى مجموعة</button>
+                        <button onclick="ghubPullPick()" class="text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-arrow-right text-[9px] ml-1"></i>نقل من مجموعة</button>
                     </div>
                     <div id="gha-counts">${ghubAttCountsHTML()}</div>
                     <div class="space-y-1.5 mt-2">${stus.map((st, i) => `<div class="flex items-center gap-2 bg-slate-50 rounded-xl px-2 py-1.5">
@@ -5660,6 +5669,13 @@
             const r = moveStudentCore(fromGid, eid, SS.gid);
             if (!r.ok) { showToast(r.why, 'error'); return; }
             closeModal();
+            if (SS.hubPull) {
+                // جاي من تبويب الحضور جوه المجموعة: نفضل في نفس المكان والقايمة بتتبني من جديد
+                SS.hubPull = false;
+                renderContent();
+                sessMoveDone(r);
+                return;
+            }
             sessOpen(SS.gid, SS.date);   // القايمة بتتبني من جديد والطالب بقى فيها، والمسودة بتفضل زي ما هي
             sessMoveDone(r);
         }
@@ -8824,7 +8840,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-126"></script>
-    <script src="qbank.js?v=20261222v2-126"></script>
+    <script src="v2boot.js?v=20261222v2-127"></script>
+    <script src="qbank.js?v=20261222v2-127"></script>
 </body>
 </html>
