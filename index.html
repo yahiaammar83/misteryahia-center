@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-116 -->
+    <!-- build-stamp: 20261222v2-117 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-116"></script>
+    <script src="v2core.js?v=20261222v2-117"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -902,6 +902,13 @@
             if (nv === null || nv === '') delete GHG[col][eid];
             else GHG[col][eid] = nv;
         }
+        // ضغطة على «غ» أو «-»: بتتحط في الخانة، وضغطة تانية على نفس العلامة بتشيلها
+        function ghubMarkSet(eid, col, kind) {
+            const val = kind === 'abs' ? MARKS.ABS : MARKS.NONE;
+            if (String(GHG[col][eid]) === String(val)) delete GHG[col][eid];
+            else GHG[col][eid] = val;
+            renderContent();
+        }
         function ghubGradeClamp(el) {
             const eid = el.getAttribute('data-eid'), col = el.getAttribute('data-col');
             const g = groupById(GH.gid);
@@ -914,7 +921,7 @@
                 const n = Math.max(0, Math.min(max, nv));
                 el.value = String(n); ghubGradeSet(eid, col, String(n)); return;
             }
-            el.value = nv === MARKS.ABS ? 'غ' : nv === MARKS.X ? 'X' : '⟵';
+            el.value = markText(nv) || '⟵';
             ghubGradeSet(eid, col, el.value);
         }
         function ghubEnsureSession() {
@@ -936,18 +943,57 @@
             const r = ghubEnsureSession();
             if (!r) return;
             let n = 0;
+            const absNow = {}, absBefore = {};
             (r.g.students || []).forEach(st => {
                 ['t', 'v'].forEach(col => {
                     const has = Object.prototype.hasOwnProperty.call(GHG[col], st.id);
                     const out = has ? GHG[col][st.id] : '';
                     const cur = getCell(r.g, r.s, st, col);
+                    if (String(out) === String(MARKS.ABS) || String(cur) === String(MARKS.ABS)) {
+                        if (String(out) === String(MARKS.ABS)) absNow[st.id] = true;
+                        if (String(cur) === String(MARKS.ABS)) absBefore[st.id] = true;
+                    }
                     if (String(cur) === String(out)) return;
                     setCell(r.g, r.s, st, col, out);
                     n++;
                 });
             });
-            showToast(n ? 'اتحفظت ' + n + ' درجة' : 'مفيش تغيير');
+            const nAtt = ghubAttSyncAbsent(r.g, ghubDate(), absNow, absBefore);
+            let msg = n ? 'اتحفظت ' + n + ' درجة' : 'مفيش تغيير';
+            if (nAtt) msg += ' · اتحدّد ' + nAtt + ' في الحضور';
+            showToast(msg);
             renderContent();
+        }
+        // «غ» في الدرجة = غايب في نفس الحصة (نفس صف الحضور، مش صف جديد)
+        function ghubAttSyncAbsent(g, d, absNow, absBefore) {
+            if (!g || !d) return 0;
+            const all = DB.get('attendance');
+            const mine = all.filter(a => String(a.groupId) === String(g.id) && String(a.date) === String(d));
+            const out = all.filter(a => !(String(a.groupId) === String(g.id) && String(a.date) === String(d)));
+            let n = 0;
+            (g.students || []).forEach((st, i) => {
+                const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
+                const old = mine.find(a => (a.studentId != null && stu && String(a.studentId) === String(stu.id)) || nameKey(a.studentName) === nameKey(st.name));
+                let status = old ? old.status : null;
+                if (absNow[st.id]) status = 'غائب';
+                else if (absBefore[st.id] && String(status) === 'غائب') status = 'حاضر';
+                if (status == null) return;
+                if (!old || String(old.status) !== String(status)) n++;
+                out.push({
+                    id: old ? old.id : (Date.now() + i),
+                    studentName: st.name,
+                    studentId: stu ? stu.id : null,
+                    subject: (g.subject || '').trim(),
+                    status: status,
+                    date: d,
+                    groupId: g.id,
+                    groupName: g.name
+                });
+            });
+            if (!out.length && !mine.length) return 0;
+            DB.set('attendance', out);
+            try { dropAttIndex(); } catch (e) { }
+            return n;
         }
         // الدرجات الجماعي: نفس شاشة «الدرجة النهائية جماعي» الموجودة
         function ghubBulkGrades() {
@@ -1102,13 +1148,16 @@
                 const maxT = sessMax(g, s0, 't'), maxH = sessMax(g, s0, 'h');
                 const cell = (eid, col, max) => {
                     const val = GHG[col][eid];
-                    const shown = val === undefined ? '' : (val === MARKS.ABS ? 'غ' : val === MARKS.X ? 'X' : val === MARKS.OTHER ? '⟵' : esc(String(val)));
-                    return `<input data-eid="${eid}" data-col="${col}" type="text" inputmode="numeric" autocomplete="off" value="${shown}" oninput="ghubGradeSet('${eid}','${col}',this.value)" onblur="ghubGradeClamp(this)" class="w-full h-9 rounded-xl border border-slate-200 bg-white text-center text-sm font-black text-slate-800 focus:border-indigo-400 outline-none" placeholder="·">`;
+                    const shown = (val === undefined || val === '') ? '' : esc(markText(val));
+                    const on = (kind) => String(val) === String(kind === 'abs' ? MARKS.ABS : MARKS.NONE);
+                    const chip = (kind, label, onCls) => `<button type="button" onclick="ghubMarkSet('${eid}','${col}','${kind}')" class="flex-1 h-6 rounded-lg border text-[10px] font-black leading-none ${on(kind) ? onCls : 'bg-white text-slate-500 border-slate-200'}">${label}</button>`;
+                    return `<input data-eid="${eid}" data-col="${col}" type="text" inputmode="decimal" autocomplete="off" value="${shown}" oninput="ghubGradeSet('${eid}','${col}',this.value)" onblur="ghubGradeClamp(this)" class="w-full h-9 rounded-xl border border-slate-200 bg-white text-center text-sm font-black text-slate-800 focus:border-indigo-400 outline-none" placeholder="·">
+                        <div class="flex gap-1 mt-0.5">${chip('abs', 'غ', 'bg-rose-600 text-white border-rose-600')}${chip('none', '-', 'bg-slate-700 text-white border-slate-700')}</div>`;
                 };
                 const rows = stus.map((st, i) => `<tr class="border-t border-slate-100">
                     <td class="py-1.5 pr-1 text-[11px] font-bold text-slate-800"><span class="text-slate-400 text-[10px] ml-1">${i + 1}</span>${esc(st.name)}${prizeBadgeHTML(g, st)}</td>
-                    <td class="py-1.5 px-1 w-16">${cell(st.id, 't', maxT)}</td>
-                    <td class="py-1.5 pl-1 w-16">${cell(st.id, 'v', maxH)}</td>
+                    <td class="py-1.5 px-1 w-[78px] align-top">${cell(st.id, 't', maxT)}</td>
+                    <td class="py-1.5 pl-1 w-[78px] align-top">${cell(st.id, 'v', maxH)}</td>
                 </tr>`).join('');
                 const exs = ghubExams(g);
                 const exList = exs.length ? exs.map(ex => {
@@ -1152,13 +1201,13 @@
                         <p class="text-[10px] font-bold text-slate-400">تسميع /${maxT} · واجب /${maxH}</p>
                     </div>
                     <table class="w-full text-right"><thead><tr class="text-[10px] text-slate-400 font-bold">
-                        <th class="pb-1">الطالب</th><th class="pb-1 text-center w-16">تسميع</th><th class="pb-1 text-center w-16">واجب</th>
+                        <th class="pb-1">الطالب</th><th class="pb-1 text-center w-[78px]">تسميع</th><th class="pb-1 text-center w-[78px]">واجب</th>
                     </tr></thead><tbody>${rows || '<tr><td colspan="3" class="py-3 text-center text-[11px] text-slate-400">مفيش طلاب</td></tr>'}</tbody></table>
                     <div class="flex gap-1.5 mt-3">
                         <button onclick="ghubGradesSave()" class="flex-1 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الدرجات</button>
                         <button onclick="ghubBulkGrades()" class="px-3 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-black">الدرجات جماعي</button>
                     </div>
-                    <p class="text-[10px] text-slate-400 mt-2">اكتب رقم، أو «غ» للغياب، أو «X» لصفر. الفاضي «·».</p>
+                    <p class="text-[10px] text-slate-400 mt-2">اكتب الرقم في الخانة، أو دوس <b class="text-rose-600">غ</b> للغياب، أو <b class="text-slate-700">-</b> لمعندوش تسميع، أو «X» لصفر. غ كمان بتسجل الطالب غايب في نفس الحصة. الفاضي «·».</p>
                 </div>
                 <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm mt-2">
                     <div class="flex items-center justify-between mb-2">
@@ -1588,8 +1637,8 @@
             const marksCard = `<div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
                 <div class="flex justify-between items-center mb-2"><p class="text-xs font-black text-slate-700">كل الدرجات</p><span class="text-[10px] font-bold text-slate-400">${marks.length} حصة</span></div>
                 ${marks.length ? `<div class="space-y-1.5 max-h-72 overflow-y-auto">${marks.map(m => {
-                    const t = m.t === MARKS.X ? 'صفر' : (m.t === MARKS.ABS || m.t === MARKS.OTHER || m.t === '' ? '—' : m.t + ' من ' + m.maxT);
-                    const v = m.v === MARKS.X ? 'صفر' : (m.v === MARKS.ABS || m.v === MARKS.OTHER || m.v === '' ? '—' : m.v + ' من ' + m.maxH);
+                    const t = m.t === MARKS.X ? 'صفر' : (m.t === MARKS.ABS || m.t === MARKS.OTHER || m.t === MARKS.NONE || m.t === '' ? '—' : m.t + ' من ' + m.maxT);
+                    const v = m.v === MARKS.X ? 'صفر' : (m.v === MARKS.ABS || m.v === MARKS.OTHER || m.v === MARKS.NONE || m.v === '' ? '—' : m.v + ' من ' + m.maxH);
                     const ex = examText(m);
                     return `<div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-1.5"><span class="text-[11px] font-bold text-slate-600 truncate">${esc(m.g.name)} · ${esc(fmtDate(m.s.date))}</span><span class="text-[10px] font-black text-slate-700 shrink-0">${markPairText(m, t, v, ex)}</span></div>`;
                 }).join('')}</div>` : '<p class="text-[11px] text-slate-400">مفيش درجات مسجلة</p>'}
@@ -1864,8 +1913,8 @@
             const marksCard = `<div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
                 <p class="text-xs font-black text-slate-700 mb-2">آخر الدرجات</p>
                 ${marks.length ? `<div class="space-y-1.5">${marks.map(m => {
-                    const t = m.t === MARKS.X ? 'صفر' : (m.t === MARKS.ABS || m.t === MARKS.OTHER || m.t === '' ? '—' : m.t + ' من ' + m.maxT);
-                    const v = m.v === MARKS.X ? 'صفر' : (m.v === MARKS.ABS || m.v === MARKS.OTHER || m.v === '' ? '—' : m.v + ' من ' + m.maxH);
+                    const t = m.t === MARKS.X ? 'صفر' : (m.t === MARKS.ABS || m.t === MARKS.OTHER || m.t === MARKS.NONE || m.t === '' ? '—' : m.t + ' من ' + m.maxT);
+                    const v = m.v === MARKS.X ? 'صفر' : (m.v === MARKS.ABS || m.v === MARKS.OTHER || m.v === MARKS.NONE || m.v === '' ? '—' : m.v + ' من ' + m.maxH);
                     const ex = examText(m);
                     return `<div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-1.5"><span class="text-[11px] font-bold text-slate-600 truncate">${esc(m.g.name)} · ${esc(fmtDate(m.s.date))}</span><span class="text-[10px] font-black text-slate-700 shrink-0">${markPairText(m, t, v, ex)}</span></div>`;
                 }).join('')}</div>` : '<p class="text-[11px] text-slate-400">مفيش درجات مسجلة</p>'}
@@ -2671,6 +2720,7 @@
             if (v === MARKS.X) return 'X (صفر) من ' + mx;
             if (v === MARKS.ABS) return 'غائب (—)';
             if (v === MARKS.OTHER) return 'حصة تانية (⟵)';
+            if (v === MARKS.NONE) return 'معندوش تسميع (-)';
             const n = Number(v);
             if (isFinite(n)) return money(n) + ' من ' + mx;
             return String(v);
@@ -2678,7 +2728,7 @@
 
         function impChangeText(c, r) {
             const label = c.col === 't' ? 'تسميع' : c.col === 'v' ? 'واجب' : 'الحضور';
-            const short = v => (v === MARKS.X ? 'X' : v === MARKS.ABS ? 'غائب (—)' : v === MARKS.OTHER ? 'حصة تانية' : isFinite(Number(v)) ? money(Number(v)) : String(v));
+            const short = v => (v === MARKS.X ? 'X' : v === MARKS.ABS ? 'غائب (—)' : v === MARKS.OTHER ? 'حصة تانية' : v === MARKS.NONE ? 'معندوش تسميع' : isFinite(Number(v)) ? money(Number(v)) : String(v));
             if (c.col === 'status') return label + ' هيتغير من «' + c.from + '» إلى «' + c.to + '»';
             const mx = c.col === 't' ? (r ? r.maxT : 10) : (r ? r.maxH : 20);
             return label + ' هيتغير من ' + short(c.from) + ' إلى ' + short(c.to) + ' (من ' + mx + ')';
@@ -5515,7 +5565,8 @@
         function sessNormMark(v) {
             const t = String(v == null ? '' : v).trim();
             if (t === '') return '';
-            if (/^[-—–غـ]+$/.test(t)) return MARKS.ABS;
+            if (/^-+$/.test(t)) return MARKS.NONE;          // شرطة = معندوش تسميع
+            if (/^[—–غـ]+$/.test(t)) return MARKS.ABS;      // غ = غايب
             if (/^[xX×]$/.test(t)) return MARKS.X;
             if (t === '⟵' || t === '←') return MARKS.OTHER;
             const ar = t.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.').replace(',', '.').replace('½', '.5');
@@ -5610,7 +5661,7 @@
                     if (col === 'm' && !sessIsExam(s)) return;   // خانة الامتحان بتتحفظ في حصة الامتحان بس
                     const val = SS[col][st.id];
                     if (val === undefined) return;
-                    const out = (val === '' || val === MARKS.ABS || val === MARKS.X || val === MARKS.OTHER) ? val : Number(val);
+                    const out = (val === '' || val === MARKS.ABS || val === MARKS.X || val === MARKS.OTHER || val === MARKS.NONE) ? val : Number(val);
                     const cur = getCell(g, s, st, col);
                     if (String(cur) === String(out)) return;
                     setCell(g, s, st, col, out);
@@ -6332,7 +6383,7 @@
         function examText(m) {
             if (!m || m.exam === '' || m.exam == null) return '';
             if (m.exam === MARKS.X) return 'صفر';
-            if (m.exam === MARKS.ABS || m.exam === MARKS.OTHER) return '—';
+            if (m.exam === MARKS.ABS || m.exam === MARKS.OTHER || m.exam === MARKS.NONE) return '—';
             return m.exam + ' من ' + m.maxE;
         }
         // كل درجة بتتحول لنسبتها من 10 عشان التسميع والواجب يتوازنوا
@@ -6926,7 +6977,16 @@
             return n.getFullYear() + '-' + mm + '-' + dd;
         };
         const fmtDate = (iso) => { const p = String(iso).split('-'); return p.length === 3 ? (+p[2]) + '/' + (+p[1]) : esc(iso); };
-        const MARKS = { X: 'X', ABS: '—', OTHER: '⟵' };
+        const MARKS = { X: 'X', ABS: '—', OTHER: '⟵', NONE: '-' };
+        // علامة الخانة زي ما بتتعرض: غ = غايب، - = معندوش تسميع، X = صفر، ⟵ = حصة تانية
+        function markText(v) {
+            if (v === '' || v == null) return '';
+            if (v === MARKS.ABS) return 'غ';
+            if (v === MARKS.NONE) return '-';
+            if (v === MARKS.X) return 'X';
+            if (v === MARKS.OTHER) return '⟵';
+            return String(v);
+        }
 
         const GS = { gid: null, sid: null, col: 't', view: 'entry', active: null };
 
@@ -7071,7 +7131,8 @@
             if (!t) return { ok: true, val: '' };
             t = t.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.').replace(',', '.').replace(/\s+/g, '');
             if (/^[xX×]$/.test(t)) return { ok: true, val: MARKS.X };
-            if (/^[-—–]$/.test(t)) return { ok: true, val: MARKS.ABS };
+            if (/^-+$/.test(t)) return { ok: true, val: MARKS.NONE };
+            if (/^[—–]$/.test(t)) return { ok: true, val: MARKS.ABS };
             if (/^غـ?$/.test(t)) return { ok: true, val: MARKS.ABS };
             if (t === '⟵' || t === '←') return { ok: true, val: MARKS.OTHER };
             t = t.replace('½', '.5');
@@ -7080,7 +7141,7 @@
                 if (n > max) return { ok: false, err: 'الدرجة أكبر من ' + max + ' (الدرجة النهائية للخانة)' };
                 return { ok: true, val: n };
             }
-            return { ok: false, err: 'اكتب رقماً أو X أو غ أو ⟵' };
+            return { ok: false, err: 'اكتب رقماً أو X أو غ أو - أو ⟵' };
         }
 
         function markClass(v) {
@@ -7088,6 +7149,7 @@
             if (v === MARKS.X) return 'bg-rose-100 text-rose-700 border-rose-200';
             if (v === MARKS.ABS) return 'bg-slate-200 text-slate-600 border-slate-300';
             if (v === MARKS.OTHER) return 'bg-yellow-100 text-yellow-700 border-yellow-200';
+            if (v === MARKS.NONE) return 'bg-slate-100 text-slate-500 border-slate-200';
             return 'bg-emerald-50 text-emerald-700 border-emerald-200';
         }
 
@@ -7256,10 +7318,10 @@
                 return `<div id="grow-${st.id}" onclick="gSelect('${st.id}')" class="flex items-center gap-3 p-3 rounded-2xl border ${act ? 'border-indigo-500 bg-indigo-50' : 'border-slate-100 bg-white'} shadow-sm cursor-pointer">
                     <span class="w-6 text-center text-[11px] text-slate-400 font-bold">${i + 1}</span>
                     <span class="flex-1 text-sm font-bold text-slate-800">${esc(st.name)}</span>
-                    <span class="min-w-[3rem] text-center px-2 py-1.5 rounded-xl border text-sm font-black ${markClass(v)}">${v === '' ? '·' : (v === MARKS.ABS ? 'غ' : v)}</span>
+                    <span class="min-w-[3rem] text-center px-2 py-1.5 rounded-xl border text-sm font-black ${markClass(v)}">${v === '' ? '·' : markText(v)}</span>
                 </div>`;
             }).join('');
-            const legend = `<p class="text-[11px] text-slate-400 leading-5">X = صفر (حاضر ومافيش درجة، بيدخل في المتوسط) &nbsp;•&nbsp; غ = غياب &nbsp;•&nbsp; ⟵ = حضر في مجموعة تانية &nbsp;(غ و ⟵ ما بيدخلوش في المتوسط)</p>`;
+            const legend = `<p class="text-[11px] text-slate-400 leading-5">X = صفر (حاضر ومافيش درجة، بيدخل في المتوسط) &nbsp;•&nbsp; غ = غياب &nbsp;•&nbsp; - = معندوش تسميع &nbsp;•&nbsp; ⟵ = حضر في مجموعة تانية &nbsp;(غ و - و ⟵ ما بيدخلوش في المتوسط)</p>`;
             return `<div class="space-y-3">${sessBar}${colBar}${bulkBar}<div class="space-y-2" style="padding-bottom:${GS.active ? 260 : 8}px">${rows}</div>${legend}</div>${gPanelHTML(g, s)}`;
         }
 
@@ -7272,7 +7334,7 @@
             const mx = maxOf(s, col);
             const colName = col === 't' ? 'تسميع' : col === 'm' ? 'امتحان' : 'واجب';
             if (!g.students.length) { showToast('مفيش طلاب في المجموعة', 'error'); return; }
-            const markLabel = (v) => v === '' ? 'مفيش درجة' : (v === MARKS.X ? 'صفر' : (v === MARKS.ABS ? 'غياب' : (v === MARKS.OTHER ? 'مجموعة تانية' : v + ' من ' + mx)));
+            const markLabel = (v) => v === '' ? 'مفيش درجة' : (v === MARKS.X ? 'صفر' : (v === MARKS.ABS ? 'غياب' : (v === MARKS.OTHER ? 'مجموعة تانية' : (v === MARKS.NONE ? 'معندوش تسميع' : v + ' من ' + mx))));
             const rows = g.students.map(st => {
                 const sid = esc(String(st.id));
                 const cur = markLabel(getCell(g, s, st, col));
@@ -7349,7 +7411,7 @@
                     <button onclick="gSelect(null)" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 text-xs"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 <div class="mb-2">
-                    <input id="g-input" type="text" inputmode="decimal" autocomplete="off" value="${v === '' ? '' : (v === MARKS.ABS ? 'غ' : esc(v))}" placeholder="الدرجة" onkeydown="if(event.key==='Enter'){event.preventDefault();gSave(1);}" class="w-full min-h-[3.75rem] bg-slate-50 border-2 border-indigo-200 focus:border-indigo-500 rounded-xl px-3 py-3 text-2xl font-black text-center outline-none">
+                    <input id="g-input" type="text" inputmode="decimal" autocomplete="off" value="${v === '' ? '' : esc(markText(v))}" placeholder="الدرجة" onkeydown="if(event.key==='Enter'){event.preventDefault();gSave(1);}" class="w-full min-h-[3.75rem] bg-slate-50 border-2 border-indigo-200 focus:border-indigo-500 rounded-xl px-3 py-3 text-2xl font-black text-center outline-none">
                 </div>
                 <div class="mb-2">
                     <button id="g-save" onclick="gSave(1)" class="w-full py-3.5 rounded-xl bg-indigo-600 text-white text-base font-bold">حفظ والتالي <i class="fa-solid fa-angles-left"></i></button>
@@ -7870,9 +7932,9 @@
                 const parts = [];
                 const noT = !!(m.s && m.s.noT);
                 const isExam = !!(m.s && m.s.exam);
-                if (!noT && !isExam && m.t !== '' && m.t !== MARKS.ABS && m.t !== MARKS.OTHER) parts.push('في التسميع ' + (m.t === MARKS.X ? 'صفر' : m.t) + ' من ' + m.maxT);
+                if (!noT && !isExam && m.t !== '' && m.t !== MARKS.ABS && m.t !== MARKS.OTHER && m.t !== MARKS.NONE) parts.push('في التسميع ' + (m.t === MARKS.X ? 'صفر' : m.t) + ' من ' + m.maxT);
                 if (m.exam !== '' && m.exam != null) parts.push('في الامتحان ' + (m.exam === MARKS.X ? 'صفر' : m.exam) + ' من ' + m.maxE);
-                if (m.v !== '' && m.v !== MARKS.ABS && m.v !== MARKS.OTHER) parts.push('في الواجب ' + (m.v === MARKS.X ? 'صفر' : m.v) + ' من ' + m.maxH);
+                if (m.v !== '' && m.v !== MARKS.ABS && m.v !== MARKS.OTHER && m.v !== MARKS.NONE) parts.push('في الواجب ' + (m.v === MARKS.X ? 'صفر' : m.v) + ' من ' + m.maxH);
                 const avgBits = [];
                 const avgT = avgFor(m.g, m.st, 't');
                 const avgV = avgFor(m.g, m.st, 'v');
@@ -8616,7 +8678,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-116"></script>
-    <script src="qbank.js?v=20261222v2-116"></script>
+    <script src="v2boot.js?v=20261222v2-117"></script>
+    <script src="qbank.js?v=20261222v2-117"></script>
 </body>
 </html>
