@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-118 -->
+    <!-- build-stamp: 20261222v2-119 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-118"></script>
+    <script src="v2core.js?v=20261222v2-119"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -919,6 +919,47 @@
             el.value = markText(nv) || '⟵';
             ghubGradeSet(eid, col, el.value);
         }
+        // درجة الحصة النهائية: تتعدل للحصة دي بس وبتتحفظ معاها
+        function ghubSessionMaxEdit() {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const d = ghubDate();
+            const s = sessFindSession(g, d);
+            const maxT = sessMax(g, s, 't'), maxH = sessMax(g, s, 'h');
+            openModal(`${modalHead('درجة الحصة النهائية')}
+                <div class="space-y-3">
+                    <p class="text-[11px] font-bold text-slate-500">التغيير على حصة <b class="text-slate-800">${esc(fmtDate(d))}</b> بس — مش على كل الحصص.</p>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div><label class="${lblCls}">التسميع من</label>
+                            <input id="gmx-t" type="number" inputmode="numeric" value="${maxT}" class="${inputCls}"></div>
+                        <div><label class="${lblCls}">الواجب من</label>
+                            <input id="gmx-h" type="number" inputmode="numeric" value="${maxH}" class="${inputCls}"></div>
+                    </div>
+                    <p class="text-[10px] text-slate-400">الدرجات اللي اتسجلت قبل كده بتفضل زي ما هي.</p>
+                    <button onclick="ghubSessionMaxSave()" class="${btnPrimary}">حفظ درجة الحصة</button>
+                </div>`);
+        }
+        function ghubSessionMaxSave() {
+            const tEl = document.getElementById('gmx-t'), hEl = document.getElementById('gmx-h');
+            const t = Math.round(Number(tEl ? tEl.value : 0)), h = Math.round(Number(hEl ? hEl.value : 0));
+            if (!(t > 0) || !(h > 0)) { showToast('اكتب رقم أكبر من صفر', 'error'); return; }
+            const gs = gGroups();
+            const g = gs.find(x => String(x.id) === String(GH.gid));
+            if (!g) return;
+            const d = ghubDate();
+            let s = (g.sessions || []).find(x => String(x.date) === d);
+            if (!s) {
+                s = { id: uid(), date: d, maxT: t, maxH: h };
+                g.sessions = g.sessions || [];
+                g.sessions.push(s);
+            }
+            s.maxT = t; s.maxH = h;
+            DB.set('gradegroups', gs);
+            closeModal();
+            GHG.key = null;
+            showToast('حصة ' + fmtDate(d) + ': تسميع من ' + t + ' وواجب من ' + h);
+            renderContent();
+        }
         function ghubEnsureSession() {
             const gs = gGroups();
             const g = gs.find(x => String(x.id) === String(GH.gid));
@@ -1191,7 +1232,9 @@
                 panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
                     <div class="flex items-center justify-between mb-2">
                         <p class="text-[11px] font-black text-slate-500">${esc(fmtDate(d))}</p>
-                        <p class="text-[10px] font-bold text-slate-400">تسميع /${maxT} · واجب /${maxH}</p>
+                        <button onclick="ghubSessionMaxEdit()" class="text-[10px] font-black text-indigo-600 bg-indigo-50 border border-indigo-200 px-2 py-1 rounded-lg">
+                            تسميع /${maxT} · واجب /${maxH} <i class="fa-solid fa-pen-to-square text-[9px] mr-0.5"></i>
+                        </button>
                     </div>
                     <table class="w-full text-right"><thead><tr class="text-[10px] text-slate-400 font-bold">
                         <th class="pb-1">الطالب</th><th class="pb-1 text-center w-16">تسميع</th><th class="pb-1 text-center w-16">واجب</th>
@@ -8671,7 +8714,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-118"></script>
-    <script src="qbank.js?v=20261222v2-118"></script>
+    <script src="v2boot.js?v=20261222v2-119"></script>
+    <script src="qbank.js?v=20261222v2-119"></script>
 </body>
 </html>
