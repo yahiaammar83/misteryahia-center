@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-119 -->
+    <!-- build-stamp: 20261222v2-123 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-119"></script>
+    <script src="v2core.js?v=20261222v2-123"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -919,6 +919,101 @@
             el.value = markText(nv) || '⟵';
             ghubGradeSet(eid, col, el.value);
         }
+        // ===== سجل درجات الطالب في الشهر =====
+        const GHL = { eid: null, ym: null };
+        function ghubStudentLog(eid) {
+            GHL.eid = String(eid);
+            GHL.ym = (ghubDate() || todayISO()).slice(0, 7);
+            ghubStudentLogRender();
+        }
+        function ghlShift(n) {
+            const p = String(GHL.ym || todayISO().slice(0, 7)).split('-');
+            const d = new Date(Number(p[0]), Number(p[1]) - 1 + n, 1);
+            GHL.ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+            ghubStudentLogRender();
+        }
+        function ghlMonthSessions(g, ym) {
+            return (g.sessions || []).filter(s => String(s.date || '').slice(0, 7) === ym)
+                .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        }
+        function ghlMonthAvg(g, st, ym, col) {
+            let sum = 0, n = 0;
+            ghlMonthSessions(g, ym).forEach(s => {
+                if (col === 't' && (s.exam || s.noT)) return;
+                const v = getCell(g, s, st, col);
+                if (v === MARKS.X) { n++; }
+                else if (typeof v === 'number') { sum += v / sessMax(g, s, col) * 100; n++; }
+            });
+            return { pct: n ? sum / n : null, n: n };
+        }
+        function ghlMonthAtt(g, st, ym) {
+            const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
+            const rows = (DB.get('attendance') || []).filter(a =>
+                String(a.groupId) === String(g.id) && String(a.date || '').slice(0, 7) === ym &&
+                ((a.studentId != null && stu && String(a.studentId) === String(stu.id)) || nameKey(a.studentName) === nameKey(st.name)));
+            const c = (x) => rows.filter(a => String(a.status) === x).length;
+            return { h: c('حاضر'), l: c('متأخر'), a: c('غائب'), n: rows.length };
+        }
+        function ghlMarkCls(v) {
+            if (v === '' ) return 'text-slate-300';
+            if (v === MARKS.ABS) return 'text-rose-600';
+            if (v === MARKS.X) return 'text-rose-600';
+            if (v === MARKS.NONE || v === MARKS.OTHER) return 'text-slate-500';
+            return 'text-slate-800';
+        }
+        function ghubStudentLogRender() {
+            const g = groupById(GH.gid);
+            const st = g ? (g.students || []).find(x => String(x.id) === String(GHL.eid)) : null;
+            if (!g || !st) return;
+            const ym = GHL.ym || todayISO().slice(0, 7);
+            const list = ghlMonthSessions(g, ym);
+            const rows = list.map(s => {
+                const isEx = !!s.exam, noT = !!s.noT;
+                const t = (isEx || noT) ? '' : markText(getCell(g, s, st, 't'));
+                const v = markText(getCell(g, s, st, 'v'));
+                // الامتحان: حصة الامتحان بتقرا من خانتها (أو خانة التسميع القديمة)، والحصة العادية من خانة الامتحان بس
+                const ex = isEx ? markText(examCell(g, s, st).v) : markText(getCell(g, s, st, 'm'));
+                return `<tr class="border-t border-slate-100">
+                    <td class="py-1.5 text-[11px] font-bold text-slate-600">${esc(fmtDate(s.date))}${isEx ? ' <span class="text-[9px] text-amber-600 font-black">امتحان</span>' : noT ? ' <span class="text-[9px] text-slate-400 font-black">من غير تسميع</span>' : ''}</td>
+                    <td class="py-1.5 text-center text-[12px] font-black ${ghlMarkCls(t)}">${t ? t + '<span class="text-[9px] text-slate-300 font-bold">/' + sessMax(g, s, 't') + '</span>' : '·'}</td>
+                    <td class="py-1.5 text-center text-[12px] font-black ${ghlMarkCls(v)}">${v ? v + '<span class="text-[9px] text-slate-300 font-bold">/' + sessMax(g, s, 'h') + '</span>' : '·'}</td>
+                    <td class="py-1.5 text-center text-[12px] font-black ${ghlMarkCls(ex)}">${ex || '·'}</td>
+                </tr>`;
+            }).join('');
+            const avgT = ghlMonthAvg(g, st, ym, 't'), avgV = ghlMonthAvg(g, st, ym, 'v');
+            const att = ghlMonthAtt(g, st, ym);
+            const pct = (a) => a.pct == null ? '–' : (Math.round(a.pct * 10) / 10) + '%';
+            openModal(`${modalHead('سجل ' + st.name)}
+                <div class="space-y-3">
+                    <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5">
+                        <button onclick="ghlShift(-1)" class="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-600"><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
+                        <p class="text-xs font-black text-slate-800">${esc(spYmLabel(ym))}</p>
+                        <button onclick="ghlShift(1)" class="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-600"><i class="fa-solid fa-chevron-left text-[10px]"></i></button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <div class="bg-indigo-50 border border-indigo-100 rounded-xl py-1.5 text-center">
+                            <p class="text-[9px] font-bold text-indigo-500">متوسط التسميع</p>
+                            <p class="text-sm font-black text-indigo-700">${pct(avgT)}</p>
+                            <p class="text-[9px] text-indigo-400">${avgT.n} حصة</p>
+                        </div>
+                        <div class="bg-emerald-50 border border-emerald-100 rounded-xl py-1.5 text-center">
+                            <p class="text-[9px] font-bold text-emerald-500">متوسط الواجب</p>
+                            <p class="text-sm font-black text-emerald-700">${pct(avgV)}</p>
+                            <p class="text-[9px] text-emerald-400">${avgV.n} حصة</p>
+                        </div>
+                    </div>
+                    <div class="bg-white border border-slate-200 rounded-xl px-2 py-1.5 flex items-center justify-between text-[10px] font-black">
+                        <span class="text-emerald-600">حاضر ${att.h}</span>
+                        <span class="text-amber-600">متأخر ${att.l}</span>
+                        <span class="text-rose-600">غايب ${att.a}</span>
+                        <span class="text-slate-400">من ${att.n} حصة</span>
+                    </div>
+                    <table class="w-full text-right"><thead><tr class="text-[10px] text-slate-400 font-bold">
+                        <th class="pb-1">الحصة</th><th class="pb-1 text-center">تسميع</th><th class="pb-1 text-center">واجب</th><th class="pb-1 text-center">امتحان</th>
+                    </tr></thead><tbody>${rows || '<tr><td colspan="4" class="py-3 text-center text-[11px] text-slate-400">مفيش حصص في الشهر ده</td></tr>'}</tbody></table>
+                    <p class="text-[10px] text-slate-400">«غ» غياب · «-» معندوش تسميع · «X» صفر — والاتنين الأولانيين مش داخلين في المتوسط.</p>
+                </div>`);
+        }
         // درجة الحصة النهائية: تتعدل للحصة دي بس وبتتحفظ معاها
         function ghubSessionMaxEdit() {
             const g = groupById(GH.gid);
@@ -1189,7 +1284,12 @@
                     return `<input data-eid="${eid}" data-col="${col}" type="text" autocomplete="off" value="${shown}" oninput="ghubGradeSet('${eid}','${col}',this.value)" onblur="ghubGradeClamp(this)" class="w-full h-10 rounded-xl border border-slate-200 bg-white text-center text-sm font-black text-slate-800 focus:border-indigo-400 outline-none" placeholder="·">`;
                 };
                 const rows = stus.map((st, i) => `<tr class="border-t border-slate-100">
-                    <td class="py-1.5 pr-1 text-[11px] font-bold text-slate-800"><span class="text-slate-400 text-[10px] ml-1">${i + 1}</span>${esc(st.name)}${prizeBadgeHTML(g, st)}</td>
+                    <td class="py-1.5 pr-1 text-[11px] font-bold text-slate-800">
+                        <button type="button" onclick="ghubStudentLog('${st.id}')" class="text-right">
+                            <span class="text-slate-400 text-[10px] ml-1">${i + 1}</span><span class="underline decoration-dotted decoration-slate-300">${esc(st.name)}</span>
+                        </button>
+                        ${prizeBadgeHTML(g, st)}
+                    </td>
                     <td class="py-1.5 px-1 w-16">${cell(st.id, 't', maxT)}</td>
                     <td class="py-1.5 pl-1 w-16">${cell(st.id, 'v', maxH)}</td>
                 </tr>`).join('');
@@ -8714,7 +8814,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-119"></script>
-    <script src="qbank.js?v=20261222v2-119"></script>
+    <script src="v2boot.js?v=20261222v2-123"></script>
+    <script src="qbank.js?v=20261222v2-123"></script>
 </body>
 </html>
