@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-134 -->
+    <!-- build-stamp: 20261222v2-138 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -130,7 +130,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-134"></script>
+    <script src="v2core.js?v=20261222v2-138"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -244,6 +244,9 @@
         }
 
         function switchTab(tab) {
+            // الروح للرئيسية = بداية جديدة لتاريخ التنقل (الرجوع من الرئيسية مبيخرجش)
+            if (tab === 'dashboard' && currentTab !== 'dashboard') NAV.stack.length = 0;
+            if (tab !== currentTab) navPush();
             if (tab === 'dashboard') backGuardDrop(); else backGuardPush();
             currentTab = tab;
             if (typeof GS !== 'undefined') GS.active = null;
@@ -268,10 +271,76 @@
             if (backGuard) return;
             try { history.pushState({ appBack: 1 }, ''); backGuard = true; } catch (e) { }
         }
+        let backSkipPop = false;
         function backGuardDrop() {
             if (!backGuard) return;
             backGuard = false;
-            try { history.back(); } catch (e) { }
+            backSkipPop = true;      // الرجوع ده بتاعنا (روحنا الرئيسية)، مش ضغطة من المستخدم
+            try { history.back(); } catch (e) { backSkipPop = false; }
+        }
+
+        // ===== رجوع خطوة بخطوة: بنسجّل كل شاشة بندخلها ونرجع بنفس الترتيب =====
+        const NAV = { stack: [], hold: false, silent: false };
+        function navState() {
+            const gh = (typeof GH !== 'undefined' && GH) ? GH : {};
+            return {
+                tab: currentTab,
+                day: gh.day || null, date: gh.date || null, subj: gh.subj || null,
+                gid: gh.gid || null, gtab: gh.tab || null, ym: gh.ym || null,
+                sess: gh.sess || null, exam: gh.exam || null,
+                stu: (typeof STU !== 'undefined' && STU) ? (STU.open == null ? null : String(STU.open)) : null,
+                stuEdit: (typeof STU !== 'undefined' && STU) ? !!STU.edit : false,
+                grp: (typeof GRP !== 'undefined' && GRP && GRP.open) ? String(GRP.open) : null,
+                mshYm: (typeof MSH !== 'undefined' && MSH) ? (MSH.ym || null) : null,
+                mshTid: (typeof MSH !== 'undefined' && MSH && MSH.tid != null) ? String(MSH.tid) : null
+            };
+        }
+        function navPush() {
+            if (NAV.silent || NAV.hold) return;
+            const cur = navState();
+            const top = NAV.stack[NAV.stack.length - 1];
+            if (top && JSON.stringify(top) === JSON.stringify(cur)) return;   // مفيش حركة
+            NAV.stack.push(cur);
+            if (NAV.stack.length > 80) NAV.stack.shift();
+            NAV.hold = true;
+            setTimeout(() => { NAV.hold = false; }, 0);
+            backGuardPush();
+        }
+        function navRestore(st) {
+            if (!st) return false;
+            NAV.silent = true;
+            if (typeof STU !== 'undefined' && STU) { STU.open = st.stu; STU.edit = !!st.stuEdit; }
+            if (typeof GRP !== 'undefined' && GRP) { GRP.open = st.grp; }
+            if (typeof MSH !== 'undefined' && MSH) { MSH.ym = st.mshYm; MSH.tid = st.mshTid; }
+            if (typeof GH !== 'undefined' && GH) {
+                GH.day = st.day; GH.date = st.date; GH.subj = st.subj;
+                GH.gid = st.gid; GH.tab = st.gtab; GH.ym = st.ym; GH.sess = st.sess; GH.exam = st.exam;
+            }
+            currentTab = st.tab;
+            syncNav(st.tab === 'session' ? 'attendance' : st.tab);
+            renderContent();
+            window.scrollTo(0, 0);
+            setTimeout(() => { NAV.silent = false; }, 0);
+            return true;
+        }
+        // زرار «رجوع» اللي جوه الشاشات: بيمشي على نفس تاريخ التنقل
+        function appBack() {
+            if (modalIsOpen()) { closeModal(); return; }
+            if (NAV.stack.length) { navRestore(NAV.stack.pop()); return; }
+            if (currentTab !== 'dashboard') { switchTab('dashboard'); }
+        }
+        // المودال اللي فيه كتابة (فورم) مبيتقفلش بالرجوع — الكتابة بتفضل مكانها
+        function modalHasTyping() {
+            const m = document.getElementById('modal-content');
+            if (!m) return false;
+            const els = m.querySelectorAll('input, textarea, select');
+            for (let i = 0; i < els.length; i++) {
+                const el = els[i];
+                if (el.type === 'checkbox' || el.type === 'radio' || el.type === 'hidden') continue;
+                if (String(el.value == null ? '' : el.value).trim() !== '') return true;
+            }
+            const ae = document.activeElement;
+            return !!(ae && m.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName));
         }
         function modalIsOpen() {
             const m = document.getElementById('app-modal');
@@ -300,9 +369,18 @@
         window.addEventListener('popstate', function () {
             // الرجوع استهلك المدخل اللي كان شايلنا، فبنصفّره قبل أي حاجة
             backGuard = false;
+            if (backSkipPop) { backSkipPop = false; return; }   // ده رجوع التطبيق نفسه (اتجاه الرئيسية)
+            // ١) مودال معلومات (مش فورم) → بيتقفل ونرجع للشاشة اللي تحته
+            if (modalIsOpen() && !modalHasTyping()) { closeModal(); backGuardPush(); return; }
+            // ٢) فورم فيه كتابة → بيفضل زي ما هو والكتابة مكانها
             if (formOpen()) { backGuardPush(); return; }
+            // ٣) تاريخ التنقل خطوة بخطوة
+            if (NAV.stack.length) { navRestore(NAV.stack.pop()); backGuardPush(); return; }
+            // ٤) مفيش تاريخ: نرجع بالمستويات المعروفة
             if (backOneLevel()) { backGuardPush(); return; }
-            if (currentTab !== 'dashboard') { switchTab('dashboard'); return; }
+            // ٥) على الرئيسية: مبنخرجش من التطبيق
+            if (currentTab === 'dashboard') { backGuardPush(); return; }
+            switchTab('dashboard');
         });
 
         // --- Render Content Manager ---
@@ -664,6 +742,8 @@
             renderContent();
         }
         function ghubPctSet(v) { GH.pct = (v === 'all') ? 'all' : 'month'; renderContent(); }
+        // تغيير التبويب جوه المجموعة مش خطوة في تاريخ الرجوع: الرجوع من أي تبويب
+        // بيخرج من المجموعة للشاشة اللي قبلها، والتبويب بيفضل زي ما هو على الشاشة.
         function ghubTab(t) { GH.tab = t; renderContent(); window.scrollTo(0, 0); }
         function ghubDate() { return GH.date || todayISO(); }
         // ===== حصص الشهر: نفس سجل الحصص الموجود (grpMonthDates) =====
@@ -676,6 +756,7 @@
             renderContent();
         }
         function ghubOpenSess(date) {
+            navPush();
             GH.date = String(date); GH.sess = String(date);
             renderContent(); window.scrollTo(0, 0);
         }
@@ -795,7 +876,7 @@
             const gs = dayGroupsOf(day);
             const subs = daySubjectsOf(gs);
             const head = `<div class="flex items-center gap-2">
-                <button onclick="switchTab('dashboard')" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>الأيام</button>
+                <button onclick="appBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>الأيام</button>
                 <span class="text-[10px] font-bold text-slate-400">تاريخ الحصة</span>
                 <input type="date" id="ghub-date" value="${esc(GH.date || dayDateISO(day))}" onchange="ghubSetDate(this.value)" class="mr-auto bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
             </div>
@@ -829,7 +910,7 @@
             const subs = daySubjectsOf(dayGroupsOf(day));
             const sb = subs.find(x => x.key === GH.subj) || subs[0] || null;
             const head = `<div class="flex items-center gap-2">
-                <button onclick="switchTab('day')" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>${esc(day)}</button>
+                <button onclick="appBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>${esc(day)}</button>
             </div>
             <div><h2 class="text-lg font-black text-slate-800">${esc(sb ? sb.name : 'مادة')}</h2>
             <p class="text-xs text-slate-400">${sb ? sb.groups.length + ' مجموعة يوم ' + esc(day) : 'مفيش مجموعات'}</p></div>`;
@@ -1564,7 +1645,7 @@
 
             return `<div class="space-y-3 pb-24">
                 <div class="flex items-center gap-2">
-                    <button onclick="switchTab('subject')" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>رجوع</button>
+                    <button onclick="appBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>رجوع</button>
                     <span class="text-[10px] font-bold text-slate-400">${esc(GH.day || '')}</span>
                     <input type="date" id="ghub-date" value="${esc(d)}" onchange="ghubSetDate(this.value)" class="mr-auto bg-white border border-slate-200 rounded-xl px-2 py-1 text-[11px] font-bold text-slate-700 outline-none">
                 </div>
@@ -9306,7 +9387,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-134"></script>
-    <script src="qbank.js?v=20261222v2-134"></script>
+    <script src="v2boot.js?v=20261222v2-138"></script>
+    <script src="qbank.js?v=20261222v2-138"></script>
 </body>
 </html>
