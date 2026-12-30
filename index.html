@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-117 -->
+    <!-- build-stamp: 20261222v2-118 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-117"></script>
+    <script src="v2core.js?v=20261222v2-118"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -898,16 +898,11 @@
             });
         }
         function ghubGradeSet(eid, col, val) {
-            const nv = sessNormMark(val);
-            if (nv === null || nv === '') delete GHG[col][eid];
-            else GHG[col][eid] = nv;
-        }
-        // ضغطة على «غ» أو «-»: بتتحط في الخانة، وضغطة تانية على نفس العلامة بتشيلها
-        function ghubMarkSet(eid, col, kind) {
-            const val = kind === 'abs' ? MARKS.ABS : MARKS.NONE;
-            if (String(GHG[col][eid]) === String(val)) delete GHG[col][eid];
-            else GHG[col][eid] = val;
-            renderContent();
+            const raw = String(val == null ? '' : val).trim();
+            if (raw === '') { delete GHG[col][eid]; return; }
+            const nv = sessNormMark(raw);
+            // رقم أو غ أو - أو X بتتحول لعلامتها، وأي كتابة تانية بتتحفظ زي ما اتكتبت
+            GHG[col][eid] = (nv === null) ? raw : nv;
         }
         function ghubGradeClamp(el) {
             const eid = el.getAttribute('data-eid'), col = el.getAttribute('data-col');
@@ -915,7 +910,7 @@
             const s = sessFindSession(g, ghubDate());
             const max = sessMax(g, s, col);
             const nv = sessNormMark(el.value);
-            if (nv === null) { el.value = ''; ghubGradeSet(eid, col, ''); return; }
+            if (nv === null) { const raw = String(el.value || '').trim(); el.value = raw; ghubGradeSet(eid, col, raw); return; }
             if (nv === '') { el.value = ''; ghubGradeSet(eid, col, ''); return; }
             if (typeof nv === 'number') {
                 const n = Math.max(0, Math.min(max, nv));
@@ -1146,18 +1141,16 @@
                 ghubGradesInit(g, d);
                 const s0 = sessFindSession(g, d);
                 const maxT = sessMax(g, s0, 't'), maxH = sessMax(g, s0, 'h');
+                // الخانة كتابة حرة: رقم، أو «غ» للغياب، أو «-» لمعندوش تسميع، أو «X» لصفر
                 const cell = (eid, col, max) => {
                     const val = GHG[col][eid];
                     const shown = (val === undefined || val === '') ? '' : esc(markText(val));
-                    const on = (kind) => String(val) === String(kind === 'abs' ? MARKS.ABS : MARKS.NONE);
-                    const chip = (kind, label, onCls) => `<button type="button" onclick="ghubMarkSet('${eid}','${col}','${kind}')" class="flex-1 h-6 rounded-lg border text-[10px] font-black leading-none ${on(kind) ? onCls : 'bg-white text-slate-500 border-slate-200'}">${label}</button>`;
-                    return `<input data-eid="${eid}" data-col="${col}" type="text" inputmode="decimal" autocomplete="off" value="${shown}" oninput="ghubGradeSet('${eid}','${col}',this.value)" onblur="ghubGradeClamp(this)" class="w-full h-9 rounded-xl border border-slate-200 bg-white text-center text-sm font-black text-slate-800 focus:border-indigo-400 outline-none" placeholder="·">
-                        <div class="flex gap-1 mt-0.5">${chip('abs', 'غ', 'bg-rose-600 text-white border-rose-600')}${chip('none', '-', 'bg-slate-700 text-white border-slate-700')}</div>`;
+                    return `<input data-eid="${eid}" data-col="${col}" type="text" autocomplete="off" value="${shown}" oninput="ghubGradeSet('${eid}','${col}',this.value)" onblur="ghubGradeClamp(this)" class="w-full h-10 rounded-xl border border-slate-200 bg-white text-center text-sm font-black text-slate-800 focus:border-indigo-400 outline-none" placeholder="·">`;
                 };
                 const rows = stus.map((st, i) => `<tr class="border-t border-slate-100">
                     <td class="py-1.5 pr-1 text-[11px] font-bold text-slate-800"><span class="text-slate-400 text-[10px] ml-1">${i + 1}</span>${esc(st.name)}${prizeBadgeHTML(g, st)}</td>
-                    <td class="py-1.5 px-1 w-[78px] align-top">${cell(st.id, 't', maxT)}</td>
-                    <td class="py-1.5 pl-1 w-[78px] align-top">${cell(st.id, 'v', maxH)}</td>
+                    <td class="py-1.5 px-1 w-16">${cell(st.id, 't', maxT)}</td>
+                    <td class="py-1.5 pl-1 w-16">${cell(st.id, 'v', maxH)}</td>
                 </tr>`).join('');
                 const exs = ghubExams(g);
                 const exList = exs.length ? exs.map(ex => {
@@ -1201,13 +1194,13 @@
                         <p class="text-[10px] font-bold text-slate-400">تسميع /${maxT} · واجب /${maxH}</p>
                     </div>
                     <table class="w-full text-right"><thead><tr class="text-[10px] text-slate-400 font-bold">
-                        <th class="pb-1">الطالب</th><th class="pb-1 text-center w-[78px]">تسميع</th><th class="pb-1 text-center w-[78px]">واجب</th>
+                        <th class="pb-1">الطالب</th><th class="pb-1 text-center w-16">تسميع</th><th class="pb-1 text-center w-16">واجب</th>
                     </tr></thead><tbody>${rows || '<tr><td colspan="3" class="py-3 text-center text-[11px] text-slate-400">مفيش طلاب</td></tr>'}</tbody></table>
                     <div class="flex gap-1.5 mt-3">
                         <button onclick="ghubGradesSave()" class="flex-1 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الدرجات</button>
                         <button onclick="ghubBulkGrades()" class="px-3 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-black">الدرجات جماعي</button>
                     </div>
-                    <p class="text-[10px] text-slate-400 mt-2">اكتب الرقم في الخانة، أو دوس <b class="text-rose-600">غ</b> للغياب، أو <b class="text-slate-700">-</b> لمعندوش تسميع، أو «X» لصفر. غ كمان بتسجل الطالب غايب في نفس الحصة. الفاضي «·».</p>
+                    <p class="text-[10px] text-slate-400 mt-2">اكتب في الخانة اللي انت عايزه: رقم، أو <b class="text-rose-600">غ</b> للغياب، أو <b class="text-slate-700">-</b> لمعندوش تسميع، أو «X» لصفر. «غ» كمان بتسجل الطالب غايب في نفس الحصة. الفاضي «·».</p>
                 </div>
                 <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm mt-2">
                     <div class="flex items-center justify-between mb-2">
@@ -8678,7 +8671,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-117"></script>
-    <script src="qbank.js?v=20261222v2-117"></script>
+    <script src="v2boot.js?v=20261222v2-118"></script>
+    <script src="qbank.js?v=20261222v2-118"></script>
 </body>
 </html>
