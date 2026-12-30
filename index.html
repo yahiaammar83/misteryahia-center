@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-161 -->
+    <!-- build-stamp: 20261222v2-162 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-161"></script>
+    <script src="v2core.js?v=20261222v2-162"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1525,6 +1525,45 @@
             renderContent();
         }
         // آخر حفظ ظاهر على الشاشة نفسها (مش توست بيطير)
+        // حذف حضور الحصة: صفوف الحضور بس — الحصة ودرجاتها بيفضلوا زي ما هم
+        function ghubAttRowsCount(gid, d) {
+            return DB.get('attendance').filter(a => String(a.groupId) === String(gid) && String(a.date) === String(d)).length;
+        }
+        function ghubAttDeleteBtnHTML() {
+            const g = groupById(GH.gid);
+            if (!g) return '';
+            const d = ghubDate();
+            const n = ghubAttRowsCount(g.id, d);
+            if (!n) return '';
+            return `<button onclick="ghubAttDeleteAsk()" class="w-full mt-2 bg-white border border-rose-200 text-rose-600 py-2.5 rounded-xl text-[11px] font-bold">حذف حضور الحصة</button>`;
+        }
+        function ghubAttDeleteAsk() {
+            const g = groupById(GH.gid);
+            if (!g) { showToast('مش لاقي المجموعة — ارجع وافتحها تاني', 'error'); return; }
+            const d = ghubDate();
+            const n = ghubAttRowsCount(g.id, d);
+            if (!n) { showToast('مفيش حضور محفوظ على اليوم ده', 'error'); return; }
+            openModal(`${modalHead('حذف حضور الحصة')}
+                <p class="text-sm text-slate-700 mb-1">هيتحذف حضور <b>${n} طالب</b> على <b>${esc(fmtDate(d))}</b> في ${esc(g.name)}.</p>
+                <p class="text-[11px] text-slate-500 leading-5 mb-3">الحصة نفسها ودرجاتها بيفضلوا زي ما هم. الحذف مش هيترجع.</p>
+                <button onclick="ghubAttDeleteDo()" class="w-full bg-rose-600 text-white py-3 rounded-xl text-xs font-black">أيوه، احذف الحضور</button>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+        function ghubAttDeleteDo() {
+            const g = groupById(GH.gid);
+            if (!g) { closeModal(); return; }
+            const d = ghubDate();
+            const before = ghubAttRowsCount(g.id, d);
+            const keep = DB.get('attendance').filter(a => !(String(a.groupId) === String(g.id) && String(a.date) === d));
+            DB.set('attendance', keep);
+            try { dropAttIndex(); } catch (e) { }
+            GHA.att = {}; AUTOSAVE.state = {}; GHA.dirty = false;
+            attPerKeySet(g.id, d, 0);
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: 0, ok: true, how: 'حذف الحضور (' + before + ')' });
+            closeModal(); renderContent();
+            showToast('اتحذف حضور ' + before + ' طالب · الحصة والدرجات زي ما هم');
+        }
+
         // ===== سجل الحفظ: لكل مجموعة+تاريخ، وآخر ١٠ عمليات =====
         function attKeyOf(gid, d) { return String(gid) + '|' + String(d); }
         function attLogAll() {
@@ -1948,6 +1987,7 @@
                     <div id="gha-dirty">${ghubDirtyHTML()}</div>
                     ${ghubLastSaveHTML()}
                     <button onclick="ghubAttSave()" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الحضور</button>
+                    ${ghubAttDeleteBtnHTML()}
                 </div>`;
             } else if (GH.tab === 'pay') {
                 const p = ghubPay(g);
@@ -10166,7 +10206,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-161"></script>
-    <script src="qbank.js?v=20261222v2-161"></script>
+    <script src="v2boot.js?v=20261222v2-162"></script>
+    <script src="qbank.js?v=20261222v2-162"></script>
 </body>
 </html>
