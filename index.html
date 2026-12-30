@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-125 -->
+    <!-- build-stamp: 20261222v2-126 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -125,7 +125,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-125"></script>
+    <script src="v2core.js?v=20261222v2-126"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -660,13 +660,13 @@
             }
             const rows = subs.map(sb => {
                 const first = sb.groups.slice().sort((x, y) => String(x.start || '99:99').localeCompare(String(y.start || '99:99')))[0];
-                return `<button onclick="homeOpenSubj('${esc(sb.key)}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl p-3.5 shadow-sm flex items-center gap-3">
-                    <span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style="background:${mixWhite(groupColor(first), 0.8)};color:${groupInk(first)}"><i class="fa-solid fa-book-open text-[13px]"></i></span>
+                return `<button onclick="homeOpenSubj('${esc(sb.key)}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl px-4 py-4 shadow-sm flex items-center gap-3">
+                    <span class="w-11 h-11 rounded-xl flex items-center justify-center shrink-0" style="background:${mixWhite(groupColor(first), 0.8)};color:${groupInk(first)}"><i class="fa-solid fa-book-open text-base"></i></span>
                     <span class="min-w-0 flex-1">
-                        <span class="block text-sm font-black text-slate-800 truncate">${esc(sb.name)}</span>
-                        <span class="block text-[11px] text-slate-500 mt-0.5">${sb.groups.length} مجموعة · ${esc(homeWhen(first))}</span>
+                        <span class="block text-base font-black text-slate-800 truncate">${esc(sb.name)}</span>
+                        <span class="block text-xs text-slate-500 mt-1">${sb.groups.length} مجموعة · ${esc(homeWhen(first))}</span>
                     </span>
-                    <i class="fa-solid fa-chevron-left text-[11px] text-slate-300"></i>
+                    <i class="fa-solid fa-chevron-left text-xs text-slate-300"></i>
                 </button>`;
             }).join('');
             return `<div class="space-y-3 pb-24">${head}<div class="space-y-2">${rows}</div></div>`;
@@ -687,14 +687,14 @@
             const rows = sb.groups.map(g => {
                 const att = ghubAtt(g, d);
                 const done = att.saved > 0;
-                return `<button onclick="homeOpenGroup('${g.id}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl p-3.5 shadow-sm flex items-center gap-2">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${groupColor(g)}"></span>
+                return `<button onclick="homeOpenGroup('${g.id}')" class="w-full text-right bg-white border border-slate-100 rounded-2xl px-4 py-4 shadow-sm flex items-center gap-2">
+                    <span class="w-3 h-3 rounded-full shrink-0" style="background:${groupColor(g)}"></span>
                     <span class="min-w-0 flex-1">
-                        <span class="block text-sm font-black text-slate-800 truncate">${esc(g.name)}</span>
-                        <span class="block text-[11px] text-slate-500 mt-0.5">${esc(homeWhen(g))} · ${grpStu((g.students || []).length)}</span>
+                        <span class="block text-base font-black text-slate-800 truncate">${esc(g.name)}</span>
+                        <span class="block text-xs text-slate-500 mt-1">${esc(homeWhen(g))} · ${grpStu((g.students || []).length)}</span>
                     </span>
-                    <span class="shrink-0 text-[10px] font-black ${done ? 'text-emerald-600' : 'text-slate-400'}">${done ? '✓ اتحفظ' : 'لسه'}</span>
-                    <i class="fa-solid fa-chevron-left text-[11px] text-slate-300"></i>
+                    <span class="shrink-0 text-[11px] font-black ${done ? 'text-emerald-600' : 'text-slate-400'}">${done ? '✓ اتحفظ' : 'لسه'}</span>
+                    <i class="fa-solid fa-chevron-left text-xs text-slate-300"></i>
                 </button>`;
             }).join('');
             return `<div class="space-y-3 pb-24">${head}<div class="space-y-2">${rows}</div></div>`;
@@ -8824,7 +8824,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-125"></script>
-    <script src="qbank.js?v=20261222v2-125"></script>
+    <script src="v2boot.js?v=20261222v2-126"></script>
+    <script src="qbank.js?v=20261222v2-126"></script>
 </body>
 </html>
