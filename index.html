@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-170 -->
+    <!-- build-stamp: 20261222v2-172 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-170"></script>
+    <script src="v2core.js?v=20261222v2-172"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -420,6 +420,7 @@
                     break;
                 case 'ghub':
                     main.innerHTML = getGroupHubHTML();
+                    try { setTimeout(ghaFitSpacer, 0); } catch (e) { }
                     break;
                 case 'session':
                     main.innerHTML = getSessionHTML();
@@ -1670,6 +1671,7 @@
             try {
                 const box = document.getElementById('gha-lastsave');
                 if (box) box.innerHTML = ghubLastSaveHTML();
+                ghaFitSpacer();
             } catch (e) { }
             try {
                 if (GH.tab === 'month' && !GH.sess) renderContent();
@@ -1868,9 +1870,123 @@
             renderContent();
         }
         // آخر حفظ ظاهر على الشاشة نفسها (مش توست بيطير)
+        // ===== حذف تسجيل الحصة: اختيارين واضحين، وكل واحد بتأكيد =====
+        function attDeleteSheet() {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const d = ghubDate();
+            const rows = ghubAttRowsCount(g.id, d);
+            const s = sessFindSession(g, d);
+            let graded = 0;
+            if (s) {
+                const book = gBook();
+                (g.students || []).forEach(st => {
+                    const c = book[cellKey(g, s, st)];
+                    if (c && ((c.t != null && c.t !== '') || (c.v != null && c.v !== '') || (c.m != null && c.m !== ''))) graded++;
+                });
+            }
+            const hasSess = !!s;
+            const canBoth = hasSess || rows > 0;
+            openModal(`${modalHead('حذف تسجيل الحصة')}
+                <p class="text-[11.5px] font-bold text-slate-600 mb-3">${esc(g.name)} · ${esc(fmtDate(d))}</p>
+                <button ${rows ? 'onclick="attDelAttAsk()"' : 'disabled'} class="w-full text-right rounded-2xl px-3 py-3 border ${rows ? 'bg-white border-rose-200' : 'bg-slate-50 border-slate-200'}" style="${rows ? '' : 'opacity:.6'}">
+                    <span class="block text-[12px] font-black ${rows ? 'text-rose-700' : 'text-slate-400'}">حذف الحضور بس</span>
+                    <span class="block text-[10px] mt-0.5 ${rows ? 'text-slate-500' : 'text-slate-400'}">${rows ? rows + ' صف حضور · الحصة والدرجات بيفضلوا زي ما هم' : 'مفيش حضور محفوظ'}</span>
+                </button>
+                <button ${canBoth ? 'onclick="attDelSessAsk()"' : 'disabled'} class="w-full text-right rounded-2xl px-3 py-3 border mt-1.5 ${canBoth ? 'bg-rose-50 border-rose-300' : 'bg-slate-50 border-slate-200'}" style="${canBoth ? '' : 'opacity:.6'}">
+                    <span class="block text-[12px] font-black ${canBoth ? 'text-rose-800' : 'text-slate-400'}">حذف الحصة ودرجاتها وحضورها</span>
+                    <span class="block text-[10px] mt-0.5 ${canBoth ? 'text-rose-700' : 'text-slate-400'}">${canBoth ? ((hasSess ? 'الحصة + ' + graded + ' طالب ليهم درجات' : 'مفيش حصة متسجلة') + ' + ' + rows + ' صف حضور') : 'مفيش حاجة متسجلة على اليوم ده'}</span>
+                </button>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+        function attDelAttAsk() {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const d = ghubDate();
+            const n = ghubAttRowsCount(g.id, d);
+            if (!n) { showToast('مفيش حضور محفوظ على اليوم ده', 'error'); return; }
+            openModal(`${modalHead('حذف الحضور بس')}
+                <p class="text-sm text-slate-700 mb-1">هيتحذف حضور <b>${n} طالب</b> على <b>${esc(fmtDate(d))}</b> في ${esc(g.name)}.</p>
+                <p class="text-[11px] text-slate-500 leading-5 mb-3">الحصة ودرجاتها بيفضلوا زي ما هم. الحذف مش هيترجع.</p>
+                <button onclick="attDelAttDo()" class="w-full bg-rose-600 text-white py-3 rounded-xl text-xs font-black">أيوه، احذف الحضور</button>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+        function attDelAttDo() {
+            const g = groupById(GH.gid);
+            if (!g) { closeModal(); return; }
+            const d = ghubDate();
+            const n = ghubAttRowsCount(g.id, d);
+            const keep = DB.get('attendance').filter(a => !(String(a.groupId || '') === String(g.id) && String(a.date) === String(d)));
+            DB.set('attendance', keep);
+            try { dropAttIndex(); } catch (e) { }
+            GHA.att = {}; AUTOSAVE.state = {}; AUTOSAVE.lastSrv = null; GHA.dirty = false;
+            attPerKeySet(g.id, d, 0);
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: 0, ok: true, how: 'حذف الحضور (' + n + ')' });
+            closeModal(); renderContent();
+            showToast('اتحذف حضور ' + n + ' طالب · الحصة والدرجات زي ما هم');
+        }
+        function attDelSessAsk() {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const d = ghubDate();
+            const n = ghubAttRowsCount(g.id, d);
+            const s = sessFindSession(g, d);
+            let graded = 0;
+            if (s) {
+                const book = gBook();
+                (g.students || []).forEach(st => {
+                    const c = book[cellKey(g, s, st)];
+                    if (c && ((c.t != null && c.t !== '') || (c.v != null && c.v !== '') || (c.m != null && c.m !== ''))) graded++;
+                });
+            }
+            openModal(`${modalHead('حذف الحصة والدرجات')}
+                <p class="text-sm text-slate-700 mb-1">هتتحذف حصة <b>${esc(fmtDate(d))}</b> في ${esc(g.name)} بالكامل.</p>
+                <p class="text-[11px] text-slate-600 leading-5 mb-1">${s ? 'الحصة متسجلة · ' + graded + ' طالب ليهم درجات' : 'مفيش حصة متسجلة على اليوم ده'} · ${n} صف حضور.</p>
+                <p class="text-[11px] text-rose-700 font-bold leading-5 mb-3">الحذف مش هيترجع.</p>
+                <button onclick="attDelSessDo()" class="w-full bg-rose-600 text-white py-3 rounded-xl text-xs font-black">أيوه، احذف الحصة وكل حاجة عليها</button>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+        function attDelSessDo() {
+            const d = ghubDate();
+            const gs = gGroups();
+            const g = gs.find(x => String(x.id) === String(GH.gid));
+            if (!g) { closeModal(); return; }
+            const s = (g.sessions || []).find(x => String(x.date) === String(d));
+            let graded = 0;
+            if (s) {
+                const book = gBook();
+                (g.students || []).forEach(st => {
+                    const k = cellKey(g, s, st);
+                    const c = book[k];
+                    if (c && ((c.t != null && c.t !== '') || (c.v != null && c.v !== '') || (c.m != null && c.m !== ''))) graded++;
+                    delete book[k];
+                });
+                lsSet('gradebook', book);
+                g.sessions = (g.sessions || []).filter(x => String(x.date) !== String(d));
+                lsSet('gradegroups', gs);
+            }
+            const n = ghubAttRowsCount(g.id, d);
+            const keep = DB.get('attendance').filter(a => !(String(a.groupId || '') === String(g.id) && String(a.date) === String(d)));
+            DB.set('attendance', keep);
+            try { dropAttIndex(); } catch (e) { }
+            GHA.att = {}; AUTOSAVE.state = {}; AUTOSAVE.lastSrv = null; GHA.dirty = false; GH.sess = null;
+            attPerKeySet(g.id, d, 0);
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: 0, ok: true, how: 'حذف الحصة والدرجات (' + graded + ' طالب · ' + n + ' صف)' });
+            closeModal(); renderContent();
+            showToast('اتحذفت حصة ' + fmtDate(d) + ' بدرجاتها وحضورها');
+        }
+
         // حذف حضور الحصة: صفوف الحضور بس — الحصة ودرجاتها بيفضلوا زي ما هم
         function ghubAttRowsCount(gid, d) {
             return DB.get('attendance').filter(a => String(a.groupId) === String(gid) && String(a.date) === String(d)).length;
+        }
+        // المسافة تحت القايمة بتتظبط على ارتفاع الشريط الفعلي + التاب بار، عشان آخر صف يطلع فوقه
+        function ghaFitSpacer() {
+            const bar = document.getElementById('gha-actions');
+            const sp = document.getElementById('gha-spacer');
+            if (!bar || !sp) return;
+            const h = Math.round(bar.getBoundingClientRect().height) || 96;
+            sp.style.height = (h + 82) + 'px';
         }
         function ghubAttDeleteBtnHTML() {
             const g = groupById(GH.gid);
@@ -2342,9 +2458,16 @@
                     <div id="gha-counts">${ghubAttCountsHTML()}</div>
                     <div id="gha-list" class="space-y-1.5 mt-2">${ghubAttListHTML(g, stus)}</div>
                     <div id="gha-dirty">${ghubDirtyHTML()}</div>
-                    <div id="gha-lastsave">${ghubLastSaveHTML()}</div>
-                    <button onclick="ghubAttSave()" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الحضور</button>
-                    ${ghubAttDeleteBtnHTML()}
+                    <div id="gha-spacer" style="height:150px"></div>
+                    <div id="gha-actions" class="fixed left-1/2 -translate-x-1/2 w-full max-w-md px-3 z-30" style="bottom:calc(66px + env(safe-area-inset-bottom))">
+                        <div class="bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.14)] p-1.5">
+                            <div id="gha-lastsave">${ghubLastSaveHTML()}</div>
+                            <div class="grid grid-cols-2 gap-1.5 mt-1">
+                                <button onclick="ghubAttSave()" class="bg-indigo-600 text-white py-2 rounded-xl text-[11.5px] font-black">حفظ الحضور</button>
+                                <button onclick="attDeleteSheet()" class="bg-white border border-rose-300 text-rose-600 py-2 rounded-xl text-[11.5px] font-black">حذف تسجيل الحصة</button>
+                            </div>
+                        </div>
+                    </div>
                 </div>`;
             } else if (GH.tab === 'pay') {
                 const p = ghubPay(g);
@@ -10647,7 +10770,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-170"></script>
-    <script src="qbank.js?v=20261222v2-170"></script>
+    <script src="v2boot.js?v=20261222v2-172"></script>
+    <script src="qbank.js?v=20261222v2-172"></script>
 </body>
 </html>
