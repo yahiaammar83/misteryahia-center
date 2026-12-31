@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-177 -->
+    <!-- build-stamp: 20261222v2-178 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-177"></script>
+    <script src="v2core.js?v=20261222v2-178"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1868,6 +1868,7 @@
                 ${box('غائب', 'غائب', 'bg-rose-50', 'text-rose-700', 'bg-rose-600 border-rose-600')}
             </div>
             ${c.u ? `<p class="text-[10px] font-black text-slate-500 mt-1 text-center">${c.u} من ${c.total} من غير تسجيل</p>` : ''}
+            <p class="text-[10px] mt-1 text-center"><button onclick="stuDeletedOpen('${esc(String(GH.gid || ''))}')" class="font-black text-rose-600 bg-rose-50 border border-rose-200 px-2 py-1 rounded-lg"><i class="fa-solid fa-rotate-left text-[9px] ml-1"></i>رجّع طالب محذوف</button></p>
             <p class="text-[9.5px] text-slate-400 mt-1 text-center">دوس على أي حالة تعرض أصحابها بس · دوسة تانية ترجّع الكل</p>`;
         }
         function ghubAttFilter(v) {
@@ -3157,8 +3158,9 @@
             showToast('رجّع ' + rec.name + (added ? ' لمجموعاته' : ' — ضيفه للمجموعة من صفحته'));
         }
         // ===== رجّع طالب محذوف: بيقرأ الطلاب اللي عليهم deleted_at من السيرفر ويرجّعهم =====
-        const STUR = { loading: false, ok: false, rows: [], error: '', at: 0 };
-        async function stuDeletedOpen() {
+        const STUR = { loading: false, ok: false, rows: [], error: '', at: 0, gid: null };
+        async function stuDeletedOpen(gid) {
+            STUR.gid = (gid == null || gid === '') ? null : String(gid);
             if (!(window.V2 && V2.readRows)) { showToast('مفيش قراءة من السيرفر', 'error'); return; }
             if (!V2.session) { showToast('مش مسجل دخول', 'error'); return; }
             STUR.loading = true; STUR.error = '';
@@ -3168,9 +3170,22 @@
             if (!r.ok) { STUR.ok = false; STUR.error = r.error || 'القراءة فشلت'; STUR.rows = []; }
             else {
                 STUR.ok = true;
-                STUR.rows = (r.rows || []).filter(x => x && x.deleted_at && x.data);
+                const list = (r.rows || []).filter(x => x && x.deleted_at && x.data);
+                if (STUR.gid) {
+                    // اللي ليهم سجل في المجموعة المفتوحة الأول
+                    list.sort((a, b) => (stuDeletedInGroup(b, STUR.gid) ? 1 : 0) - (stuDeletedInGroup(a, STUR.gid) ? 1 : 0));
+                }
+                STUR.rows = list;
             }
             stuDeletedRender();
+        }
+        function stuDeletedInGroup(x, gid) {
+            const d = (x && x.data) || {};
+            const nm = nameKey(d.name || '');
+            const g = groupById(gid);
+            if (g && (g.students || []).some(st => (st.sid != null && String(st.sid) === String(d.id)) || (st.sid == null && nameKey(st.name) === nm))) return true;
+            return DB.get('attendance').some(a => String(a.groupId || '') === String(gid) &&
+                ((a.studentId != null && String(a.studentId) === String(d.id)) || (a.studentId == null && nameKey(a.studentName) === nm)));
         }
         function stuDeletedGroupsText(data) {
             if (!data) return '';
@@ -3202,6 +3217,7 @@
                 return `<div class="bg-white border border-rose-200 rounded-2xl p-2.5">
                     <p class="text-[11.5px] font-black text-slate-800 truncate">${esc(d.name || 'من غير اسم')}</p>
                     <p class="text-[9.5px] text-slate-500 mt-0.5">${grp ? esc(grp) : 'مش في مجموعة'}${when ? ' · اتشال ' + esc(fmtDate(when)) : ''}</p>
+                    ${(STUR.gid && stuDeletedInGroup(x, STUR.gid)) ? `<p class="text-[9.5px] font-black text-emerald-700 mt-0.5">ليه سجل في المجموعة المفتوحة</p>` : ''}
                     <button onclick="stuDeletedAsk('${esc(String(x.id))}')" class="w-full mt-1.5 bg-rose-600 text-white py-2 rounded-xl text-[10.5px] font-black">رجّعه</button>
                 </div>`;
             };
@@ -3237,6 +3253,7 @@
             if (!x) return;
             const ok = await stuDeletedRestore(x);
             STUR.rows = (STUR.rows || []).filter(r => String(r.id) !== String(id));
+            GHA.key = null;        // قايمة الحضور تتبني من جديد بالطالب اللي رجع
             renderContent();
             showToast(ok ? ('✓ رجع ' + ((x.data || {}).name || '') + ' على السيرفر وعلى الجهاز') : 'الاسترجاع فشل — جرّب تاني', ok ? 'success' : 'error');
             stuDeletedRender();
@@ -3246,6 +3263,7 @@
             let okN = 0;
             for (const x of rows) { if (await stuDeletedRestore(x)) okN++; }
             STUR.rows = (STUR.rows || []).filter(r => !rows.some(x => String(x.id) === String(r.id)));
+            GHA.key = null;
             renderContent();
             showToast(okN ? ('✓ رجع ' + okN + ' طالب') : 'الاسترجاع فشل', okN ? 'success' : 'error');
             stuDeletedRender();
@@ -11058,7 +11076,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-177"></script>
-    <script src="qbank.js?v=20261222v2-177"></script>
+    <script src="v2boot.js?v=20261222v2-178"></script>
+    <script src="qbank.js?v=20261222v2-178"></script>
 </body>
 </html>
