@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-167 -->
+    <!-- build-stamp: 20261222v2-170 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-167"></script>
+    <script src="v2core.js?v=20261222v2-170"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1291,6 +1291,15 @@
             if (changed) ghubAutoSave(eid);
         }
 
+        // معرّف صف الحضور: مش بيتكرر — معرّف بيتكرر معناه صف طالب بيمسح صف طالب تاني
+        let ATT_SEQ = 0;
+        function attNewId() {
+            const have = {};
+            DB.get('attendance').forEach(a => { have[String(a.id)] = 1; });
+            let id = Date.now() * 1000 + (ATT_SEQ++ % 1000);
+            while (have[String(id)]) id = Date.now() * 1000 + (ATT_SEQ++ % 1000);
+            return id;
+        }
         // ===== الحفظ الفوري لكل طالب =====
         // كل تغيير في حالة طالب بيتحفظ لوحده على نفس تاريخ الشاشة، وبيستبدل صفوف
         // طلاب القايمة في اليوم ده بس — أي يوم تاني ما بيتلمسش.
@@ -1334,6 +1343,245 @@
                 <button onclick="attDiagFlush()" class="w-full mt-3 bg-slate-800 text-white py-2.5 rounded-xl text-xs font-bold">جرّب المزامنة دلوقتي</button>
             </div>`;
         }
+        // ===== تنظيف صفوف الحضور اللي مش متطابقة =====
+        // كل حاجة هنا بتتنفذ بضغطة من صاحب السنتر بس — مفيش ربط ولا حذف تلقائي.
+        const ACLEAN = { sel: {} };
+        function attLooseOf(g) {
+            if (!g) return [];
+            return DB.get('attendance').filter(a => String(a.groupId || '') === String(g.id))
+                .filter(a => !(g.students || []).some(st => attRowMatches(a, st)));
+        }
+        function attRowNameKey(a) { return nameNorm(a && a.studentName) || ('?' + String(a && a.id)); }
+        function attLooseGroups(g) {
+            const m = new Map();
+            attLooseOf(g).forEach(a => {
+                const k = attRowNameKey(a);
+                if (!m.has(k)) m.set(k, { key: k, name: String(a.studentName || 'من غير اسم'), rows: [] });
+                m.get(k).rows.push(a);
+            });
+            return [...m.values()].sort((x, y) => y.rows.length - x.rows.length || arCmp(x.name, y.name));
+        }
+        // اقتراح (مش تنفيذ): نفس الاسم بعد التنضيف في مجموعة تانية، وإلا أول كلمتين متساويين
+        function attSuggest(name) {
+            const k = nameNorm(name);
+            if (!k) return null;
+            const toks = k.split(' ').filter(Boolean);
+            let near = null;
+            for (const g of gGroups()) {
+                for (const st of (g.students || [])) {
+                    const kn = nameNorm(st.name);
+                    if (kn === k) return { g: g, st: st, exact: true };
+                    if (!near && toks.length >= 2) {
+                        const t2 = kn.split(' ').filter(Boolean);
+                        if (t2.length >= 2 && t2[0] === toks[0] && t2[1] === toks[1]) near = { g: g, st: st, exact: false };
+                    }
+                }
+            }
+            return near;
+        }
+        function attCleanSel(k, on) { ACLEAN.sel[k] = !!on; attCleanOpen(); }
+        function attCleanSelKeys() { return Object.keys(ACLEAN.sel).filter(k => ACLEAN.sel[k]); }
+        function attCleanOpen() {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const groups = attLooseGroups(g);
+            const total = attLooseOf(g).length;
+            const selN = attCleanSelKeys().length;
+            const card = (x) => {
+                const sg = attSuggest(x.name);
+                const sug = (sg && String(sg.g.id) !== String(g.id))
+                    ? `<button onclick="attCleanMoveAsk(['${x.key}'],'${esc(String(sg.g.id))}')" class="w-full text-right bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2 mt-1.5">
+                        <span class="text-[10px] font-black text-amber-900">مقترح: «${esc(sg.st.name)}» موجود في ${esc(sg.g.name)}</span>
+                        <span class="block text-[9.5px] text-amber-700 mt-0.5">انقل ${x.rows.length} صف للمجموعة دي</span>
+                    </button>` : '';
+                return `<div class="bg-white border border-slate-200 rounded-2xl p-2.5">
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" ${ACLEAN.sel[x.key] ? 'checked' : ''} onchange="attCleanSel('${x.key}',this.checked)" class="w-4 h-4 shrink-0">
+                        <div class="min-w-0 flex-1">
+                            <p class="text-[11.5px] font-black text-slate-800 truncate">${esc(x.name)}</p>
+                            <p class="text-[9.5px] text-slate-500">${x.rows.length} صف · ${x.rows.map(a => fmtDate(String(a.date || ''))).slice(0, 4).join(' · ')}${x.rows.length > 4 ? ' …' : ''}</p>
+                        </div>
+                    </div>
+                    <div class="flex gap-1.5 mt-2">
+                        <button onclick="attCleanLinkAsk('${x.key}')" class="flex-1 bg-indigo-50 border border-indigo-200 text-indigo-700 py-2 rounded-xl text-[10px] font-black">اربطه بطالب</button>
+                        <button onclick="attCleanMovePick('${x.key}')" class="flex-1 bg-violet-50 border border-violet-200 text-violet-700 py-2 rounded-xl text-[10px] font-black">انقله لمجموعة</button>
+                        <button onclick="attCleanDelAsk(['${x.key}'])" class="flex-1 bg-rose-50 border border-rose-200 text-rose-700 py-2 rounded-xl text-[10px] font-black">احذفه</button>
+                    </div>
+                    ${sug}
+                </div>`;
+            };
+            openModal(`${modalHead('تنظيف صفوف الحضور')}
+                <p class="text-[11px] text-slate-500 leading-5 mb-2">${groups.length} اسم · ${total} صف مش متطابقين في ${esc(g.name)}. مفيش حاجة بتتغير غير لما تدوس.</p>
+                <div class="space-y-2 max-h-[52vh] overflow-y-auto pl-0.5">${groups.map(card).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش صفوف مش متطابقة</p>'}</div>
+                <div class="grid grid-cols-2 gap-1.5 mt-3">
+                    <button onclick="attCleanMoveSel()" class="bg-violet-600 text-white py-2.5 rounded-xl text-[11px] font-black">انقل المحدد (${selN})</button>
+                    <button onclick="attCleanDelAsk(attCleanSelKeys())" class="bg-rose-600 text-white py-2.5 rounded-xl text-[11px] font-black">احذف المحدد (${selN})</button>
+                </div>`);
+        }
+        function attCleanLinkAsk(k) {
+            const g = groupById(GH.gid); if (!g) return;
+            const x = attLooseGroups(g).find(z => z.key === k); if (!x) return;
+            openModal(`${modalHead('اربطه بطالب')}
+                <p class="text-[11px] text-slate-500 mb-2">${esc(x.name)} · ${x.rows.length} صف — اختار الطالب الصح من ${esc(g.name)}</p>
+                <div class="space-y-1.5 max-h-[55vh] overflow-y-auto">${(g.students || []).map(st => `<button onclick="attCleanLinkDo('${k}','${esc(String(st.id))}')" class="w-full text-right bg-slate-50 rounded-xl px-3 py-2.5 text-[11.5px] font-bold text-slate-800">${esc(st.name)}${st.sid != null ? '' : ' · من غير رقم'}</button>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش طلاب في المجموعة</p>'}</div>`);
+        }
+        function attCleanLinkDo(k, entryId) {
+            const g = groupById(GH.gid); if (!g) return;
+            const st = (g.students || []).find(x => String(x.id) === String(entryId)); if (!st) return;
+            const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
+            const rows = DB.get('attendance');
+            let n = 0, d = '';
+            rows.forEach(a => {
+                if (String(a.groupId || '') !== String(g.id) || attRowNameKey(a) !== k) return;
+                a.nameBefore = a.nameBefore || a.studentName;
+                a.studentId = stu ? stu.id : null;
+                a.entryId = st.id;
+                n++; d = String(a.date || d);
+            });
+            if (!n) { closeModal(); return; }
+            DB.set('attendance', rows);
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: n, ok: true, how: 'ربط صفوف: ' + st.name });
+            showToast('اتربط ' + n + ' صف بـ' + st.name);
+            renderContent(); attCleanOpen();
+        }
+        function attCleanMovePick(k) { attCleanMoveApplyAsk([k]); }
+        function attCleanMoveSel() {
+            const keys = attCleanSelKeys();
+            if (!keys.length) { showToast('اختار صف الأول', 'error'); return; }
+            attCleanMoveApplyAsk(keys);
+        }
+        function attCleanMoveApplyAsk(keys) {
+            const g = groupById(GH.gid); if (!g) return;
+            const others = gGroups().filter(z => String(z.id) !== String(g.id));
+            const names = keys.map(k => { const x = attLooseGroups(g).find(z => z.key === k); return x ? x.name : k; });
+            openModal(`${modalHead('انقل لمجموعة')}
+                <p class="text-[11px] text-slate-500 mb-2">${keys.length} اسم · ${names.slice(0, 3).join('، ')}${names.length > 3 ? ' …' : ''} — الصفوف بتتنقل زي ما هي، مفيش حذف.</p>
+                <div class="space-y-1.5 max-h-[55vh] overflow-y-auto">${others.map(t => `<button onclick="attCleanMoveAsk(${JSON.stringify(keys)},'${esc(String(t.id))}')" class="w-full text-right bg-slate-50 rounded-xl px-3 py-2.5 text-[11.5px] font-bold text-slate-800">${esc(t.name)}</button>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش مجموعات تانية</p>'}</div>`);
+        }
+        function attCleanMoveAsk(keys, gid) {
+            const g = groupById(GH.gid); if (!g) return;
+            const t = groupById(gid); if (!t) return;
+            const rows = DB.get('attendance');
+            let n = 0, d = '';
+            (keys || []).forEach(k => {
+                const entry = (t.students || []).find(st => nameNorm(st.name) === k);
+                const stu = entry ? (entry.sid != null ? studentById(entry.sid) : resolveStudent(entry.name)) : null;
+                rows.forEach(a => {
+                    if (String(a.groupId || '') !== String(g.id) || attRowNameKey(a) !== k) return;
+                    a.groupId = t.id; a.groupName = t.name;
+                    if (entry) { a.entryId = entry.id; if (stu) a.studentId = stu.id; }
+                    n++; d = String(a.date || d);
+                });
+            });
+            if (!n) { closeModal(); return; }
+            DB.set('attendance', rows);
+            attLogPush({ at: Date.now(), gid: t.id, gname: t.name, date: d, rows: n, ok: true, how: 'نقل صفوف من ' + g.name });
+            showToast('اتنقل ' + n + ' صف لمجموعة ' + t.name);
+            renderContent(); attCleanOpen();
+        }
+        function attCleanDelAsk(keys) {
+            const g = groupById(GH.gid); if (!g) return;
+            keys = (keys || []).filter(Boolean);
+            if (!keys.length) { showToast('اختار صف الأول', 'error'); return; }
+            let n = 0;
+            const rows = DB.get('attendance');
+            keys.forEach(k => { n += rows.filter(a => String(a.groupId || '') === String(g.id) && attRowNameKey(a) === k).length; });
+            openModal(`${modalHead('حذف صفوف الحضور')}
+                <p class="text-sm text-slate-700 mb-1">هيتحذف <b>${n} صف حضور</b> من ${esc(g.name)}.</p>
+                <p class="text-[11px] text-slate-500 leading-5 mb-3">الحصص والدرجات مش هتتأثر. الحذف مش هيترجع.</p>
+                <button onclick="attCleanDelDo(${JSON.stringify(keys)})" class="w-full bg-rose-600 text-white py-3 rounded-xl text-xs font-black">أيوه، احذف</button>
+                <button onclick="attCleanOpen()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
+        }
+        function attCleanDelDo(keys) {
+            const g = groupById(GH.gid); if (!g) return;
+            const before = DB.get('attendance').length;
+            const keep = DB.get('attendance').filter(a => !(String(a.groupId || '') === String(g.id) && (keys || []).indexOf(attRowNameKey(a)) !== -1));
+            const n = before - keep.length;
+            if (!n) { closeModal(); return; }
+            DB.set('attendance', keep);
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: '', rows: n, ok: true, how: 'حذف صفوف مش متطابقة' });
+            (keys || []).forEach(k => { delete ACLEAN.sel[k]; });
+            closeModal(); renderContent();
+            showToast('اتحذف ' + n + ' صف');
+        }
+
+        // ===== قراءة الحضور من السيرفر ومقارنته بالجهاز =====
+        const ATTSRV = { loading: false, ok: false, ym: null, gid: null, byDate: {}, rows: [], at: 0, error: '' };
+        async function attServerRows(gid, ym) {
+            if (!(window.V2 && V2.readRows)) return { ok: false, error: 'مفيش قراءة من السيرفر' };
+            if (!V2.session) return { ok: false, error: 'مش مسجل دخول' };
+            const r = await V2.readRows('attendance', { eq: { group_id: String(gid) } });
+            if (!r.ok) return r;
+            const rows = (r.rows || []).filter(x => x && !x.deleted_at).map(x => x.data).filter(Boolean)
+                .filter(a => String(a.date || '').slice(0, 7) === String(ym));
+            return { ok: true, rows: rows };
+        }
+        function attServerRead() {
+            const g = groupById(GH.gid);
+            if (!g) return;
+            const ym = ghubYm();
+            ATTSRV.loading = true; ATTSRV.error = '';
+            renderContent();
+            attServerRows(g.id, ym).then(r => {
+                ATTSRV.loading = false; ATTSRV.ym = ym; ATTSRV.gid = String(g.id); ATTSRV.at = Date.now();
+                if (!r.ok) { ATTSRV.ok = false; ATTSRV.error = r.error || 'القراءة فشلت'; ATTSRV.byDate = {}; ATTSRV.rows = []; }
+                else {
+                    ATTSRV.ok = true;
+                    ATTSRV.rows = r.rows || [];
+                    const m = {};
+                    ATTSRV.rows.forEach(a => { const d = String(a.date || ''); m[d] = (m[d] || 0) + 1; });
+                    ATTSRV.byDate = m;
+                }
+                renderContent();
+            });
+        }
+        // تنزيل اللي على السيرفر ومش على الجهاز — من غير ما يلمس أي صف موجود
+        function attServerDownload() {
+            const g = groupById(GH.gid);
+            if (!g || !ATTSRV.ok) return;
+            const local = DB.get('attendance');
+            const have = {};
+            local.forEach(a => { have[String(a.id)] = 1; });
+            const add = (ATTSRV.rows || []).filter(a => a && a.id != null && !have[String(a.id)]);
+            if (!add.length) { showToast('مفيش صفوف على السيرفر مش موجودة عندك'); return; }
+            DB.set('attendance', local.concat(add));
+            try { dropAttIndex(); } catch (e) { }
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: '', rows: add.length, ok: true, how: 'تنزيل من السيرفر' });
+            showToast('اتنزل ' + add.length + ' صف من السيرفر');
+            renderContent();
+        }
+        function attServerPanelHTML() {
+            const g = groupById(GH.gid);
+            if (!g) return '';
+            const ym = ghubYm();
+            const dev = {};
+            DB.get('attendance').filter(a => String(a.groupId || '') === String(g.id)).forEach(a => { const d = String(a.date || ''); dev[d] = (dev[d] || 0) + 1; });
+            const srv = (ATTSRV.ok && ATTSRV.ym === ym && ATTSRV.gid === String(g.id)) ? ATTSRV.byDate : null;
+            const dates = [...new Set([...Object.keys(dev), ...(srv ? Object.keys(srv) : [])])].sort();
+            const diffDates = srv ? dates.filter(d => (dev[d] || 0) !== (srv[d] || 0)) : [];
+            const missing = srv ? (ATTSRV.rows || []).filter(a => !DB.get('attendance').some(b => String(b.id) === String(a.id))).length : 0;
+            const head = `<div class="flex items-center justify-between mt-3 mb-1">
+                <p class="text-[10px] font-black text-slate-500">مقارنة بالسيفر</p>
+                <button onclick="attServerRead()" class="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1.5 rounded-xl">${ATTSRV.loading ? 'بيقرأ…' : 'اقرأ من السيرفر'}</button>
+            </div>`;
+            if (ATTSRV.loading) return head + `<p class="text-[10px] text-slate-400">بستنى السيرفر…</p>`;
+            if (ATTSRV.error) return head + `<p class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-2">مش قادر أقرأ من السيرفر: ${esc(ATTSRV.error)}</p>`;
+            if (!srv) return head + `<p class="text-[10px] text-slate-400">اضغط «اقرأ من السيرفر» تشوف الفرق بين اللي عندك واللي على السيرفر.</p>`;
+            return head + `<div class="space-y-1">
+                ${dates.map(d => {
+                    const a = dev[d] || 0, b = srv[d] || 0, bad = a !== b;
+                    return `<div class="flex items-center gap-1.5 ${bad ? 'bg-rose-50 border border-rose-200' : 'bg-slate-50'} rounded-lg px-2 py-1.5">
+                        <span class="flex-1 text-[10px] font-bold ${bad ? 'text-rose-800' : 'text-slate-700'}">${esc(fmtDate(d))}</span>
+                        <span class="text-[10px] font-black ${bad ? 'text-rose-700' : 'text-slate-600'}">الجهاز ${a}</span>
+                        <span class="text-[10px] font-black ${bad ? 'text-rose-700' : 'text-slate-600'}">· السيرفر ${b}</span>
+                    </div>`;
+                }).join('') || '<p class="text-[10px] text-slate-400">مفيش صفوف الشهر ده لا عندك ولا على السيرفر.</p>'}
+            </div>
+            ${diffDates.length ? `<p class="text-[10px] font-bold text-rose-700 mt-1.5">${diffDates.length} تاريخ فيهم فرق</p>` : '<p class="text-[10px] font-bold text-emerald-700 mt-1.5">الجهاز والسيرفر متطابقين</p>'}
+            ${missing ? `<button onclick="attServerDownload()" class="w-full mt-2 bg-emerald-600 text-white py-2.5 rounded-xl text-[11px] font-black">نزّل ${missing} صف من السيرفر على الجهاز</button>` : ''}
+            <p class="text-[9.5px] text-slate-400 mt-1">آخر قراءة ${esc(attClock(ATTSRV.at))}</p>`;
+        }
+
         // «فين الحضور متخزن فعلًا»: كل تاريخ على الجهاز وعدد صفوفه — عشان يبان لو الحفظ راح على يوم تاني
         function attWhereHTML() {
             const g = groupById(GH.gid);
@@ -1363,12 +1611,14 @@
                 </div>
                 ${outMonth.length ? `<p class="text-[10px] font-black text-amber-700 mt-2 mb-1">صفوف على شهور تانية</p><div class="space-y-1">${outMonth.map(d => line(d, byDate[d] || 0, true)).join('')}</div>` : ''}
                 ${missing.length ? `<p class="text-[10px] font-bold text-rose-700 mt-2 leading-5">حصص من غير صفوف حضور: ${missing.map(d => fmtDate(d)).join(' · ')}</p>` : ''}
-                ${loose.length ? `<p class="text-[10px] font-black text-amber-800 mt-2 mb-1">صفوف حضور مش متطابقة مع قايمة المجموعة (${loose.length})</p>
+                ${loose.length ? `<button onclick="attCleanOpen()" class="w-full mt-2 bg-amber-600 text-white py-2.5 rounded-xl text-[11px] font-black">نظّف ${loose.length} صف مش متطابق</button>
+                <p class="text-[10px] font-black text-amber-800 mt-2 mb-1">صفوف حضور مش متطابقة مع قايمة المجموعة (${loose.length})</p>
                 <div class="space-y-1">${loose.slice(0, 12).map(a => `<div class="flex items-center gap-1.5 bg-amber-50 rounded-lg px-2 py-1.5">
                     <span class="flex-1 text-[10px] font-bold text-amber-900 truncate">${esc(a.studentName || 'من غير اسم')} · ${esc(fmtDate(String(a.date || '')))}</span>
                     <span class="text-[9px] text-amber-700 shrink-0">${a.studentId != null ? 'id ' + esc(String(a.studentId)) : 'من غير id'}${a.entryId ? ' · ' + esc(String(a.entryId)) : ''}</span>
                 </div>`).join('')}</div>` : ''}
                 ${orphans.length ? `<p class="text-[10px] font-bold text-rose-700 mt-2 leading-5">فيه ${orphans.length} صف حضور لمجموعة مش موجودة في الجهاز — صاحبها اتشالت أو اتغير معرّفها.</p>` : ''}
+                ${attServerPanelHTML()}
             </div>`;
         }
         function attDiagFlush() {
@@ -1398,6 +1648,22 @@
             if (st.s === 'pending') return '<span class="text-amber-600">⏳ مستني المزامنة</span>';
             if (st.s === 'local') return '<span class="text-slate-500">محفوظ على الجهاز — مش متزامن</span>';
             return '<span class="text-rose-600">✕ مش اتحفظ — <button type="button" onclick="ghubAttRetry(\'' + eid + '\')" class="underline font-black">حاول تاني</button></span>';
+        }
+        // قراءة تحقق من السيرفر بعد الحفظ: «على السيرفر: N صف» — لو الصف مش هناك يبان فورًا
+        function attVerifyServer(g, d) {
+            if (!g || !d) return;
+            if (!(window.V2 && V2.session)) return;
+            const now = Date.now();
+            if (AUTOSAVE.verifying && now - AUTOSAVE.verifying < 1200) return;
+            AUTOSAVE.verifying = now;
+            attServerRows(g.id, String(d).slice(0, 7)).then(r => {
+                if (!r.ok) { AUTOSAVE.lastSrv = { date: String(d), n: null, err: r.error || 'القراءة فشلت', at: Date.now() }; }
+                else {
+                    const n = (r.rows || []).filter(a => String(a.date) === String(d)).length;
+                    AUTOSAVE.lastSrv = { date: String(d), n: n, at: Date.now() };
+                }
+                try { const box = document.getElementById('gha-lastsave'); if (box) box.innerHTML = ghubLastSaveHTML(); } catch (e) { }
+            });
         }
         // بعد أي حفظ: السطر الأخضر وقايمة «حصص الشهر» بيتحدثوا لوحدهم (من غير خروج ورجوع)
         function ghubAfterSave() {
@@ -1439,12 +1705,14 @@
             const d = ghubDate();
             const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
             const mine = (a) => String(a.groupId || '') === String(g.id) && String(a.date) === d &&
-                ((a.studentId != null && stu && String(a.studentId) === String(stu.id)) || nameKey(a.studentName) === nameKey(st.name));
+                ((a.studentId != null && stu && String(a.studentId) === String(stu.id)) ||
+                    (a.entryId != null && String(a.entryId) === String(st.id)) ||
+                    nameNorm(a.studentName) === nameNorm(st.name));
             const all = DB.get('attendance');
             const old = all.find(mine);
             const keep = all.filter(a => !mine(a));
             keep.push({
-                id: old ? old.id : Date.now() + Math.floor(Math.random() * 1000),
+                id: old ? old.id : attNewId(),
                 studentName: st.name,
                 studentId: stu ? stu.id : null,
                 subject: (g.subject || '').trim(),
@@ -1481,7 +1749,7 @@
                 if (err) { AUTOSAVE.state[eid] = { s: 'failed', at: Date.now(), err: err }; AUTOSAVE.lastErr = err; ghubAttMark(eid); return; }
                 // من غير جلسة مفيش رفع للسيرفر: بنقول محفوظ على الجهاز بس، مش «اتحفظ»
                 if (!(window.V2 && V2.session)) { AUTOSAVE.state[eid] = { s: 'local', at: Date.now() }; ghubAttMark(eid); ghubAutoClean(); return; }
-                if (pending === 0) { AUTOSAVE.state[eid] = { s: 'saved', at: Date.now() }; AUTOSAVE.lastErr = ''; ghubAttMark(eid); ghubAutoClean(); return; }
+                if (pending === 0) { AUTOSAVE.state[eid] = { s: 'saved', at: Date.now() }; AUTOSAVE.lastErr = ''; ghubAttMark(eid); ghubAutoClean(); attVerifyServer(g, d); return; }
                 if (Date.now() - t0 > 9000) { AUTOSAVE.state[eid] = { s: 'pending', at: Date.now() }; ghubAttMark(eid); return; }
                 setTimeout(check, 350);
             };
@@ -1569,14 +1837,14 @@
             const all = DB.get('attendance');
             const out = all.filter(a => {
                 if (String(a.groupId) !== String(g.id) || String(a.date) !== d) return true;
-                const st = (g.students || []).find(x => (a.studentId != null && x.sid != null && String(a.studentId) === String(x.sid)) || nameKey(a.studentName) === nameKey(x.name));
+                const st = (g.students || []).find(x => attRowMatches(a, x));
                 return !st;   // صفوف اللي مش في القايمة بتفضل زي ما هي
             });
             let n = 0;
             (g.students || []).forEach(st => {
                 const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
                 out.push({
-                    id: Date.now() + n,
+                    id: attNewId(),
                     studentName: st.name,
                     studentId: stu ? stu.id : null,
                     subject: (g.subject || '').trim(),
@@ -1670,7 +1938,14 @@
             const now = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
             const ok = now > 0;
             const at = rec ? attClock(rec.at) : '';
-            return `<p class="text-[10.5px] font-bold ${ok ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-slate-600 bg-slate-50 border-slate-200'} border rounded-xl px-3 py-2 mt-2">${ok ? '✓ ' : ''}حفظ المجموعة دي على ${esc(fmtDate(d))}: <b>${now} صف</b>${at ? ' · آخر مرة ' + esc(at) : ''}${rec && rec.rows !== now ? ' · آخر حفظ كتب ' + rec.rows : ''}</p>`;
+            const sv = (AUTOSAVE.lastSrv && AUTOSAVE.lastSrv.date === String(d)) ? AUTOSAVE.lastSrv : null;
+            const svTxt = sv
+                ? (sv.n == null
+                    ? ` · السيرفر: مش قادر أقرأ (${esc(sv.err || '')})`
+                    : ` · على السيرفر: <b>${sv.n} صف</b>`)
+                : '';
+            const svBad = !!(sv && sv.n === 0);
+            return `<p class="text-[10.5px] font-bold ${ok && !svBad ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : svBad ? 'text-rose-700 bg-rose-50 border-rose-200' : 'text-slate-600 bg-slate-50 border-slate-200'} border rounded-xl px-3 py-2 mt-2">${ok && !svBad ? '✓ ' : svBad ? '✕ ' : ''}حفظ المجموعة دي على ${esc(fmtDate(d))}: <b>${now} صف</b>${at ? ' · آخر مرة ' + esc(at) : ''}${rec && rec.rows !== now ? ' · آخر حفظ كتب ' + rec.rows : ''}${svTxt}${svBad ? ' — الحفظ مش واصل للسيرفر' : ''}</p>`;
         }
         // ===== تبويب الدرجات: الاسم + تسميع + واجب، والامتحانات لوحدها =====
         const GHG = { key: null, t: {}, v: {} };
@@ -1887,33 +2162,40 @@
             renderContent();
         }
         // «غ» في الدرجة = غايب في نفس الحصة (نفس صف الحضور، مش صف جديد)
+        // «غ» في الدرجة = غايب في نفس الحصة. التعديل بيلمس صف الطالب نفسه بس.
+        // قبل كده كانت الدالة بتشيل كل صفوف اليوم وتعيد بناءها من القايمة، فأي صف مش متطابق
+        // (اسم اتغيّر، أو من غير studentId) كان بيضيع خالص — ده كان سبب اختفاء حضور 15/12.
         function ghubAttSyncAbsent(g, d, absNow, absBefore) {
             if (!g || !d) return 0;
-            const all = DB.get('attendance');
-            const mine = all.filter(a => String(a.groupId) === String(g.id) && String(a.date) === String(d));
-            const out = all.filter(a => !(String(a.groupId) === String(g.id) && String(a.date) === String(d)));
+            const rows = DB.get('attendance');
             let n = 0;
-            (g.students || []).forEach((st, i) => {
+            (g.students || []).forEach(st => {
                 const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
-                const old = mine.find(a => (a.studentId != null && stu && String(a.studentId) === String(stu.id)) || nameKey(a.studentName) === nameKey(st.name));
+                const old = rows.find(a => String(a.groupId || '') === String(g.id) && String(a.date) === String(d) && attRowMatches(a, st));
                 let status = old ? old.status : null;
                 if (absNow[st.id]) status = 'غائب';
                 else if (absBefore[st.id] && String(status) === 'غائب') status = 'حاضر';
                 if (status == null) return;
-                if (!old || String(old.status) !== String(status)) n++;
-                out.push({
-                    id: old ? old.id : (Date.now() + i),
+                if (old) {
+                    if (String(old.status) !== String(status)) { old.status = status; n++; }
+                    if (old.entryId == null) old.entryId = st.id;
+                    return;
+                }
+                n++;
+                rows.push({
+                    id: attNewId(),
                     studentName: st.name,
                     studentId: stu ? stu.id : null,
                     subject: (g.subject || '').trim(),
                     status: status,
                     date: d,
                     groupId: g.id,
-                    groupName: g.name
+                    groupName: g.name,
+                    entryId: st.id
                 });
             });
-            if (!out.length && !mine.length) return 0;
-            DB.set('attendance', out);
+            if (!n) return 0;
+            DB.set('attendance', rows);
             try { dropAttIndex(); } catch (e) { }
             return n;
         }
@@ -10365,7 +10647,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-167"></script>
-    <script src="qbank.js?v=20261222v2-167"></script>
+    <script src="v2boot.js?v=20261222v2-170"></script>
+    <script src="qbank.js?v=20261222v2-170"></script>
 </body>
 </html>

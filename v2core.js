@@ -809,6 +809,20 @@ const V2 = (function () {
         if (needPull) { const f = needPull; needPull = false; await pull(f); }
     }
     API.flush = flush; API.pull = pull;
+    // قراءة صفوف جدول واحد من السيرفر مباشرة (للتحقق إن الكتابة وصلت فعلًا)
+    API.readRows = async function (table, opts) {
+        try {
+            if (!API.session) return { ok: false, error: 'مش مسجل دخول' };
+            await loadSupabase();
+            const c = sb();
+            let q = c.from(table).select('*');
+            opts = opts || {};
+            if (opts.eq) Object.keys(opts.eq).forEach(k => { q = q.eq(k, opts.eq[k]); });
+            const r = await q;
+            if (r.error) return { ok: false, error: r.error.message };
+            return { ok: true, rows: r.data || [] };
+        } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+    };
     // نوع الحساب (ومادته) بيتقرا من السيرفر كل شوية — عشان تغيير النوع في قاعدة البيانات يوصل من غير خروج ودخول
     let roleTimer = null, roleBusy = false;
     async function refreshRole() {
