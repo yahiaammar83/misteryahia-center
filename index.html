@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-176 -->
+    <!-- build-stamp: 20261222v2-177 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-176"></script>
+    <script src="v2core.js?v=20261222v2-177"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -2916,6 +2916,9 @@
                     ${(arch.length || AR.show) ? `<button onclick="arToggle()" class="w-full bg-white border ${AR.show ? 'border-slate-800 text-slate-800' : 'border-slate-200 text-slate-600'} px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5">
                         <i class="fa-solid fa-box-archive"></i> ${AR.show ? 'رجوع لقايمة الطلاب' : 'الأرشيف (' + arch.length + ')'}
                     </button>` : ''}
+                    <button onclick="stuDeletedOpen()" class="w-full bg-white border border-rose-200 text-rose-600 px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5">
+                        <i class="fa-solid fa-rotate-left"></i> رجّع طالب محذوف
+                    </button>
 
                     <!-- Students List -->
                     <input type="file" id="student-file" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleStudentFile(event)">
@@ -3153,6 +3156,144 @@
             AR.show = false; STU.open = null; renderContent(); window.scrollTo(0, 0);
             showToast('رجّع ' + rec.name + (added ? ' لمجموعاته' : ' — ضيفه للمجموعة من صفحته'));
         }
+        // ===== رجّع طالب محذوف: بيقرأ الطلاب اللي عليهم deleted_at من السيرفر ويرجّعهم =====
+        const STUR = { loading: false, ok: false, rows: [], error: '', at: 0 };
+        async function stuDeletedOpen() {
+            if (!(window.V2 && V2.readRows)) { showToast('مفيش قراءة من السيرفر', 'error'); return; }
+            if (!V2.session) { showToast('مش مسجل دخول', 'error'); return; }
+            STUR.loading = true; STUR.error = '';
+            openModal(`${modalHead('رجّع طالب محذوف')}<p class="text-[11px] text-slate-500">بقرأ من السيرفر…</p>`);
+            const r = await V2.readRows('students', {});
+            STUR.loading = false; STUR.at = Date.now();
+            if (!r.ok) { STUR.ok = false; STUR.error = r.error || 'القراءة فشلت'; STUR.rows = []; }
+            else {
+                STUR.ok = true;
+                STUR.rows = (r.rows || []).filter(x => x && x.deleted_at && x.data);
+            }
+            stuDeletedRender();
+        }
+        function stuDeletedGroupsText(data) {
+            if (!data) return '';
+            const nm = nameKey(data.name || '');
+            const names = [];
+            gGroups().forEach(g => {
+                const has = (g.students || []).some(st => (st.sid != null && String(st.sid) === String(data.id)) || (st.sid == null && nameKey(st.name) === nm));
+                if (has) names.push(g.name);
+            });
+            if (!names.length) {
+                DB.get('attendance').forEach(a => {
+                    const same = (a.studentId != null && String(a.studentId) === String(data.id)) || (a.studentId == null && nameKey(a.studentName) === nm);
+                    if (!same) return;
+                    const g = groupById(a.groupId);
+                    if (g && names.indexOf(g.name) === -1) names.push(g.name);
+                });
+            }
+            return names.join(' · ');
+        }
+        function stuDeletedRender() {
+            if (STUR.loading) return;
+            if (STUR.error) { openModal(`${modalHead('رجّع طالب محذوف')}<p class="text-[11px] font-bold text-rose-700">مش قادر أقرأ من السيرفر: ${esc(STUR.error)}</p><button onclick="closeModal()" class="w-full mt-3 text-slate-500 py-2 text-xs font-bold">إغلاق</button>`); return; }
+            if (!STUR.ok) { openModal(`${modalHead('رجّع طالب محذوف')}<p class="text-[11px] text-slate-500">اضغط «اقرأ من السيرفر» تشوف الطلاب المحذوفين.</p><button onclick="stuDeletedOpen()" class="w-full mt-3 bg-indigo-600 text-white py-2.5 rounded-xl text-xs font-black">اقرأ من السيرفر</button><button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إغلاق</button>`); return; }
+            const rows = STUR.rows || [];
+            const card = (x) => {
+                const d = x.data || {};
+                const grp = stuDeletedGroupsText(d);
+                const when = x.deleted_at ? String(x.deleted_at).slice(0, 10) : '';
+                return `<div class="bg-white border border-rose-200 rounded-2xl p-2.5">
+                    <p class="text-[11.5px] font-black text-slate-800 truncate">${esc(d.name || 'من غير اسم')}</p>
+                    <p class="text-[9.5px] text-slate-500 mt-0.5">${grp ? esc(grp) : 'مش في مجموعة'}${when ? ' · اتشال ' + esc(fmtDate(when)) : ''}</p>
+                    <button onclick="stuDeletedAsk('${esc(String(x.id))}')" class="w-full mt-1.5 bg-rose-600 text-white py-2 rounded-xl text-[10.5px] font-black">رجّعه</button>
+                </div>`;
+            };
+            openModal(`${modalHead('رجّع طالب محذوف')}
+                <p class="text-[11px] text-slate-500 leading-5 mb-2">${rows.length ? rows.length + ' طالب محذوف على السيرفر. الرجوع بيرجّع بياناته زي ما هي (حضوره ودرجاته ومدفوعاته).' : 'مفيش طلاب محذوفين على السيرفر.'}</p>
+                <div class="space-y-1.5 max-h-[52vh] overflow-y-auto">${rows.map(card).join('')}</div>
+                ${rows.length > 1 ? `<button onclick="stuDeletedAskAll()" class="w-full mt-3 bg-slate-800 text-white py-2.5 rounded-xl text-[11.5px] font-black">رجّع الكل (${rows.length})</button>` : ''}
+                <button onclick="stuDeletedOpen()" class="w-full mt-1.5 bg-white border border-slate-200 text-slate-600 py-2 rounded-xl text-[10.5px] font-black">اقرأ من السيرفر تاني</button>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إغلاق</button>
+                <p class="text-[9.5px] text-slate-400 mt-1">آخر قراءة ${esc(attClock(STUR.at))}</p>`);
+        }
+        function stuDeletedAsk(id) {
+            const x = (STUR.rows || []).find(r => String(r.id) === String(id));
+            if (!x) return;
+            const d = x.data || {};
+            openModal(`${modalHead('رجّع الطالب')}
+                <p class="text-sm text-slate-700 mb-1">أرجّع <b>${esc(d.name || '')}</b>؟</p>
+                <p class="text-[11px] text-slate-500 leading-5 mb-3">هيرجع لقايمة الطلاب ولمجموعاته اللي ليه فيها حضور، وكل تاريخه زي ما هو.</p>
+                <button onclick="stuDeletedDo('${esc(String(x.id))}')" class="w-full bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">أيوه، رجّعه</button>
+                <button onclick="stuDeletedRender()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
+        }
+        function stuDeletedAskAll() {
+            const rows = STUR.rows || [];
+            if (!rows.length) return;
+            openModal(`${modalHead('رجّع الكل')}
+                <p class="text-sm text-slate-700 mb-1">أرجّع <b>${rows.length} طالب</b>؟</p>
+                <p class="text-[11px] text-slate-500 leading-5 mb-3">${esc(rows.slice(0, 5).map(r => (r.data || {}).name || '').filter(Boolean).join(' · '))}${rows.length > 5 ? ' …' : ''}</p>
+                <button onclick="stuDeletedDoAll()" class="w-full bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">أيوه، رجّع الكل</button>
+                <button onclick="stuDeletedRender()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
+        }
+        async function stuDeletedDo(id) {
+            const x = (STUR.rows || []).find(r => String(r.id) === String(id));
+            if (!x) return;
+            const ok = await stuDeletedRestore(x);
+            STUR.rows = (STUR.rows || []).filter(r => String(r.id) !== String(id));
+            renderContent();
+            showToast(ok ? ('✓ رجع ' + ((x.data || {}).name || '') + ' على السيرفر وعلى الجهاز') : 'الاسترجاع فشل — جرّب تاني', ok ? 'success' : 'error');
+            stuDeletedRender();
+        }
+        async function stuDeletedDoAll() {
+            const rows = (STUR.rows || []).slice();
+            let okN = 0;
+            for (const x of rows) { if (await stuDeletedRestore(x)) okN++; }
+            STUR.rows = (STUR.rows || []).filter(r => !rows.some(x => String(x.id) === String(r.id)));
+            renderContent();
+            showToast(okN ? ('✓ رجع ' + okN + ' طالب') : 'الاسترجاع فشل', okN ? 'success' : 'error');
+            stuDeletedRender();
+        }
+        // بيرجّع طالب واحد: السيرفر الأول، وبعدها الجهاز + مجموعاته + تحقق من السيرفر
+        async function stuDeletedRestore(x) {
+            if (!x || !(window.V2 && V2.backend)) return false;
+            const data = Object.assign({}, x.data || {});
+            delete data.deleted_at;
+            let res = null;
+            try { res = await V2.backend().push([{ t: 'students', id: x.id, group_id: null, data: data, del: false }]); }
+            catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
+            if (!res || !res.ok) return false;
+            // على الجهاز
+            const students = DB.get('students');
+            if (!students.some(s => String(s.id) === String(x.id))) { students.push(data); DB.set('students', students); }
+            const rec = studentById(x.id);
+            if (rec) {
+                if (rec.archived) { rec.archived = false; delete rec.archivedAt; }
+                const groups = gGroups();
+                let added = 0;
+                const gids = {};
+                DB.get('attendance').forEach(a => {
+                    const same = (a.studentId != null && String(a.studentId) === String(x.id)) || (a.studentId == null && nameKey(a.studentName) === nameKey(rec.name));
+                    if (same && a.groupId != null) gids[String(a.groupId)] = true;
+                });
+                Object.keys(gids).forEach(gid => {
+                    const g = groups.find(gg => String(gg.id) === String(gid));
+                    if (!g) return;
+                    if ((g.students || []).some(st => (st.sid != null && String(st.sid) === String(x.id)) || (st.sid == null && nameKey(st.name) === nameKey(rec.name)))) return;
+                    g.students = g.students || [];
+                    g.students.push({ id: uid(), sid: rec.id, name: rec.name });
+                    added++;
+                });
+                lsSet('students', DB.get('students'));
+                lsSet('gradegroups', groups);
+            }
+            // تحقق من السيرفر: الصف بقى مش محذوف؟
+            try {
+                const chk = await V2.readRows('students', { eq: { id: String(x.id) } });
+                if (chk && chk.ok) {
+                    const still = (chk.rows || []).filter(r => String(r.id) === String(x.id) && r.deleted_at);
+                    return still.length === 0;
+                }
+            } catch (e) { }
+            return true;
+        }
+
         function getArchiveStudentPageHTML(stu) {
             const sid = esc(String(stu.id));
             const att = attendanceFor(stu).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -10917,7 +11058,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-176"></script>
-    <script src="qbank.js?v=20261222v2-176"></script>
+    <script src="v2boot.js?v=20261222v2-177"></script>
+    <script src="qbank.js?v=20261222v2-177"></script>
 </body>
 </html>
