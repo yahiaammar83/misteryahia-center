@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-180 -->
+    <!-- build-stamp: 20261222v2-181 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-180"></script>
+    <script src="v2core.js?v=20261222v2-181"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -932,7 +932,7 @@
             if (s) stus.forEach(st => { if (getCell(g, s, st, 't') !== '') nT++; if (getCell(g, s, st, 'v') !== '') nV++; });
             const bits = [];
             if (a.saved) bits.push('حضور ' + a.pr + '/' + a.saved);
-            if (a.loose) bits.push('+' + a.loose + ' صف مش متطابق');
+
             if (a.rest) bits.push(a.rest + ' من غير تسجيل');
             if (nT || nV) bits.push('درجات ' + nT + 'ت · ' + nV + 'و');
             if (s && s.exam) bits.push('★ ' + ghubExamName(s));
@@ -941,6 +941,7 @@
                 <span class="min-w-0 flex-1">
                     <span class="block text-[12px] font-black text-slate-800">${esc(grpSessDay(x.date))} ${esc(fmtDate(x.date))}${x.today ? ' · النهاردة' : ''}</span>
                     <span class="block text-[10px] text-slate-500 mt-0.5 truncate">${bits.length ? esc(bits.join(' · ')) : 'مفيش حاجة متسجلة'}</span>
+                    ${a.loose ? `<span onclick="event.stopPropagation(); attCleanOpen('${x.date}')" class="block text-[9.5px] font-black text-amber-700 mt-0.5">+${a.loose} صف مش متطابق · اضغط تشوفهم</span>` : ''}
                 </span>
                 ${n ? `<span class="text-[9px] font-black text-indigo-600 bg-indigo-50 border border-indigo-100 rounded-lg px-1.5 py-0.5 shrink-0">حصة ${n}</span>` : ''}
                 <i class="fa-solid fa-chevron-left text-[10px] text-slate-300"></i>
@@ -949,6 +950,7 @@
         function ghubSessDetail(g, d, stus) {
             const s = sessFindSession(g, d);
             const a = ghubAtt(g, d);
+            const looseBtn = a.loose ? `<button onclick="attCleanOpen('${d}')" class="w-full mt-2 bg-amber-50 border border-amber-200 text-amber-800 py-2.5 rounded-xl text-[11px] font-black">${a.loose} صف حضور مش متطابق — شوفهم وقرر</button>` : '';
             let nT = 0, nV = 0;
             const rows = stus.map((st, i) => {
                 const t = s ? getCell(g, s, st, 't') : '';
@@ -972,6 +974,7 @@
                     <button onclick="ghubSessBack()" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-chevron-right text-[10px] ml-1"></i>حصص الشهر</button>
                     <span class="text-[10px] font-bold text-slate-400">${ghubSessNo(g, d) ? 'حصة ' + ghubSessNo(g, d) + ' · ' : ''}${esc(grpSessDay(d))} · ${esc(fmtDate(d))}</span>
                 </div>
+                ${looseBtn}
                 <div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
                     <p class="text-[11px] font-black text-slate-500 mb-2">الحضور</p>
                     <div class="grid grid-cols-3 gap-1.5">
@@ -1350,7 +1353,7 @@
         }
         // ===== تنظيف صفوف الحضور اللي مش متطابقة =====
         // كل حاجة هنا بتتنفذ بضغطة من صاحب السنتر بس — مفيش ربط ولا حذف تلقائي.
-        const ACLEAN = { sel: {} };
+        const ACLEAN = { sel: {}, date: null };
         function attLooseOf(g) {
             if (!g) return [];
             return DB.get('attendance').filter(a => String(a.groupId || '') === String(g.id))
@@ -1384,13 +1387,32 @@
             }
             return near;
         }
+        // سبب إن الصف مش متطابق: مفيش ملف طالب / ملفه مؤرشف / في مجموعة تانية / مكرر
+        function attLooseReason(name, g) {
+            const k = nameNorm(name);
+            const stus = DB.get('students').filter(s => nameNorm(s.name) === k);
+            const others = [];
+            gGroups().forEach(x => {
+                if (String(x.id) === String(g.id)) return;
+                if ((x.students || []).some(st => nameNorm(st.name) === k)) others.push(x.name);
+            });
+            const dup = attLooseOf(g).filter(a => nameNorm(a.studentName) === k).length;
+            if (stus.length > 1) return { txt: 'فيه أكتر من ملف طالب بنفس الاسم (' + stus.length + ')', sug: '' };
+            if (stus.length === 1 && stus[0].archived) return { txt: 'ملف الطالب مؤرشف — مش في القايمة', sug: 'من صفحته: رجّع الطالب' };
+            if (stus.length === 1) return { txt: 'الطالب مسجل بس مش عضو في المجموعة دي' + (others.length ? ' · موجود في: ' + others.join('، ') : ''), sug: others.length ? 'انقله لمجموعته' : 'اربطه بالطالب' };
+            if (others.length) return { txt: 'مفيش ملف طالب بالاسم ده · موجود كعضو في: ' + others.join('، '), sug: 'انقله للمجموعة دي' };
+            if (dup > 1) return { txt: 'الاسم ده متكرر ' + dup + ' مرات في الصفوف', sug: 'اختار الصف الصح' };
+            return { txt: 'مفيش ملف طالب ولا عضو بالاسم ده', sug: 'اربطه بطالب من القايمة أو احذفه' };
+        }
         function attCleanSel(k, on) { ACLEAN.sel[k] = !!on; attCleanOpen(); }
         function attCleanSelKeys() { return Object.keys(ACLEAN.sel).filter(k => ACLEAN.sel[k]); }
-        function attCleanOpen() {
+        function attCleanOpen(dateFilter) {
             const g = groupById(GH.gid);
             if (!g) return;
-            const groups = attLooseGroups(g);
-            const total = attLooseOf(g).length;
+            if (dateFilter !== undefined) ACLEAN.date = dateFilter ? String(dateFilter) : null;
+            let groups = attLooseGroups(g);
+            if (ACLEAN.date) groups = groups.map(x => ({ key: x.key, name: x.name, rows: x.rows.filter(a => String(a.date) === ACLEAN.date) })).filter(x => x.rows.length);
+            const total = groups.reduce((n, x) => n + x.rows.length, 0);
             const selN = attCleanSelKeys().length;
             const card = (x) => {
                 const sg = attSuggest(x.name);
@@ -1399,14 +1421,18 @@
                         <span class="text-[10px] font-black text-amber-900">مقترح: «${esc(sg.st.name)}» موجود في ${esc(sg.g.name)}</span>
                         <span class="block text-[9.5px] text-amber-700 mt-0.5">انقل ${x.rows.length} صف للمجموعة دي</span>
                     </button>` : '';
+                const why = attLooseReason(x.name, g);
+                const ids = [...new Set(x.rows.map(a => a.studentId != null ? 'id ' + a.studentId : (a.entryId ? 'entry ' + a.entryId : 'من غير معرّف')))].join(' · ');
                 return `<div class="bg-white border border-slate-200 rounded-2xl p-2.5">
                     <div class="flex items-center gap-2">
                         <input type="checkbox" ${ACLEAN.sel[x.key] ? 'checked' : ''} onchange="attCleanSel('${x.key}',this.checked)" class="w-4 h-4 shrink-0">
                         <div class="min-w-0 flex-1">
                             <p class="text-[11.5px] font-black text-slate-800 truncate">${esc(x.name)}</p>
                             <p class="text-[9.5px] text-slate-500">${x.rows.length} صف · ${x.rows.map(a => fmtDate(String(a.date || ''))).slice(0, 4).join(' · ')}${x.rows.length > 4 ? ' …' : ''}</p>
+                            <p class="text-[9.5px] text-slate-400">${esc(ids)}</p>
                         </div>
                     </div>
+                    <p class="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-1.5 leading-4">${esc(why.txt)}${why.sug ? ' · ' + esc(why.sug) : ''}</p>
                     <div class="flex gap-1.5 mt-2">
                         <button onclick="attCleanLinkAsk('${x.key}')" class="flex-1 bg-indigo-50 border border-indigo-200 text-indigo-700 py-2 rounded-xl text-[10px] font-black">اربطه بطالب</button>
                         <button onclick="attCleanMovePick('${x.key}')" class="flex-1 bg-violet-50 border border-violet-200 text-violet-700 py-2 rounded-xl text-[10px] font-black">انقله لمجموعة</button>
@@ -1416,7 +1442,8 @@
                 </div>`;
             };
             openModal(`${modalHead('تنظيف صفوف الحضور')}
-                <p class="text-[11px] text-slate-500 leading-5 mb-2">${groups.length} اسم · ${total} صف مش متطابقين في ${esc(g.name)}. مفيش حاجة بتتغير غير لما تدوس.</p>
+                <p class="text-[11px] text-slate-500 leading-5 mb-2">${groups.length} اسم · ${total} صف مش متطابقين في ${esc(g.name)}${ACLEAN.date ? ' على ' + esc(fmtDate(ACLEAN.date)) : ''}. مفيش حاجة بتتغير غير لما تدوس.</p>
+                ${ACLEAN.date ? `<button onclick="attCleanOpen('')" class="w-full mb-2 text-[10px] font-black text-slate-600 bg-slate-50 border border-slate-200 py-1.5 rounded-xl">اعرض كل التواريخ</button>` : ''}
                 <div class="space-y-2 max-h-[52vh] overflow-y-auto pl-0.5">${groups.map(card).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش صفوف مش متطابقة</p>'}</div>
                 <div class="grid grid-cols-2 gap-1.5 mt-3">
                     <button onclick="attCleanMoveSel()" class="bg-violet-600 text-white py-2.5 rounded-xl text-[11px] font-black">انقل المحدد (${selN})</button>
@@ -11103,7 +11130,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-180"></script>
-    <script src="qbank.js?v=20261222v2-180"></script>
+    <script src="v2boot.js?v=20261222v2-181"></script>
+    <script src="qbank.js?v=20261222v2-181"></script>
 </body>
 </html>
