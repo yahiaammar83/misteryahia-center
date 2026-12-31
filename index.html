@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-181 -->
+    <!-- build-stamp: 20261222v2-182 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-181"></script>
+    <script src="v2core.js?v=20261222v2-182"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1353,7 +1353,8 @@
         }
         // ===== تنظيف صفوف الحضور اللي مش متطابقة =====
         // كل حاجة هنا بتتنفذ بضغطة من صاحب السنتر بس — مفيش ربط ولا حذف تلقائي.
-        const ACLEAN = { sel: {}, date: null };
+        // الأزرار بتمرر رقم الصف في القايمة (مش الاسم) عشان أي اسم عربي ميكسرش الـ onclick
+        const ACLEAN = { sel: {}, date: null, list: [], del: null, move: null };
         function attLooseOf(g) {
             if (!g) return [];
             return DB.get('attendance').filter(a => String(a.groupId || '') === String(g.id))
@@ -1404,7 +1405,14 @@
             if (dup > 1) return { txt: 'الاسم ده متكرر ' + dup + ' مرات في الصفوف', sug: 'اختار الصف الصح' };
             return { txt: 'مفيش ملف طالب ولا عضو بالاسم ده', sug: 'اربطه بطالب من القايمة أو احذفه' };
         }
-        function attCleanSel(k, on) { ACLEAN.sel[k] = !!on; attCleanOpen(); }
+        function attCleanKeyAt(i) { const x = (ACLEAN.list || [])[i]; return x ? x.key : null; }
+        function attCleanNameAt(i) { const x = (ACLEAN.list || [])[i]; return x ? x.name : ''; }
+        function attCleanSel(i, on) {
+            const k = attCleanKeyAt(i);
+            if (k == null) return;
+            ACLEAN.sel[k] = !!on;
+            attCleanOpen();
+        }
         function attCleanSelKeys() { return Object.keys(ACLEAN.sel).filter(k => ACLEAN.sel[k]); }
         function attCleanOpen(dateFilter) {
             const g = groupById(GH.gid);
@@ -1412,20 +1420,21 @@
             if (dateFilter !== undefined) ACLEAN.date = dateFilter ? String(dateFilter) : null;
             let groups = attLooseGroups(g);
             if (ACLEAN.date) groups = groups.map(x => ({ key: x.key, name: x.name, rows: x.rows.filter(a => String(a.date) === ACLEAN.date) })).filter(x => x.rows.length);
+            ACLEAN.list = groups;
             const total = groups.reduce((n, x) => n + x.rows.length, 0);
             const selN = attCleanSelKeys().length;
-            const card = (x) => {
+            const card = (x, i) => {
                 const sg = attSuggest(x.name);
+                const why = attLooseReason(x.name, g);
+                const ids = [...new Set(x.rows.map(a => a.studentId != null ? 'id ' + a.studentId : (a.entryId ? 'entry ' + a.entryId : 'من غير معرّف')))].join(' · ');
                 const sug = (sg && String(sg.g.id) !== String(g.id))
-                    ? `<button onclick="attCleanMoveAsk(['${x.key}'],'${esc(String(sg.g.id))}')" class="w-full text-right bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2 mt-1.5">
+                    ? `<button onclick="attCleanMoveAskIdx(${i},'${esc(String(sg.g.id))}')" class="w-full text-right bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2 mt-1.5">
                         <span class="text-[10px] font-black text-amber-900">مقترح: «${esc(sg.st.name)}» موجود في ${esc(sg.g.name)}</span>
                         <span class="block text-[9.5px] text-amber-700 mt-0.5">انقل ${x.rows.length} صف للمجموعة دي</span>
                     </button>` : '';
-                const why = attLooseReason(x.name, g);
-                const ids = [...new Set(x.rows.map(a => a.studentId != null ? 'id ' + a.studentId : (a.entryId ? 'entry ' + a.entryId : 'من غير معرّف')))].join(' · ');
                 return `<div class="bg-white border border-slate-200 rounded-2xl p-2.5">
                     <div class="flex items-center gap-2">
-                        <input type="checkbox" ${ACLEAN.sel[x.key] ? 'checked' : ''} onchange="attCleanSel('${x.key}',this.checked)" class="w-4 h-4 shrink-0">
+                        <input type="checkbox" ${ACLEAN.sel[x.key] ? 'checked' : ''} onchange="attCleanSel(${i},this.checked)" class="w-4 h-4 shrink-0">
                         <div class="min-w-0 flex-1">
                             <p class="text-[11.5px] font-black text-slate-800 truncate">${esc(x.name)}</p>
                             <p class="text-[9.5px] text-slate-500">${x.rows.length} صف · ${x.rows.map(a => fmtDate(String(a.date || ''))).slice(0, 4).join(' · ')}${x.rows.length > 4 ? ' …' : ''}</p>
@@ -1434,9 +1443,9 @@
                     </div>
                     <p class="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-1.5 leading-4">${esc(why.txt)}${why.sug ? ' · ' + esc(why.sug) : ''}</p>
                     <div class="flex gap-1.5 mt-2">
-                        <button onclick="attCleanLinkAsk('${x.key}')" class="flex-1 bg-indigo-50 border border-indigo-200 text-indigo-700 py-2 rounded-xl text-[10px] font-black">اربطه بطالب</button>
-                        <button onclick="attCleanMovePick('${x.key}')" class="flex-1 bg-violet-50 border border-violet-200 text-violet-700 py-2 rounded-xl text-[10px] font-black">انقله لمجموعة</button>
-                        <button onclick="attCleanDelAsk(['${x.key}'])" class="flex-1 bg-rose-50 border border-rose-200 text-rose-700 py-2 rounded-xl text-[10px] font-black">احذفه</button>
+                        <button onclick="attCleanLinkAsk(${i})" class="flex-1 bg-indigo-50 border border-indigo-200 text-indigo-700 py-2 rounded-xl text-[10px] font-black">اربطه بطالب</button>
+                        <button onclick="attCleanMovePick(${i})" class="flex-1 bg-violet-50 border border-violet-200 text-violet-700 py-2 rounded-xl text-[10px] font-black">انقله لمجموعة</button>
+                        <button onclick="attCleanDelAskIdx(${i})" class="flex-1 bg-rose-50 border border-rose-200 text-rose-700 py-2 rounded-xl text-[10px] font-black">احذفه</button>
                     </div>
                     ${sug}
                 </div>`;
@@ -1447,19 +1456,24 @@
                 <div class="space-y-2 max-h-[52vh] overflow-y-auto pl-0.5">${groups.map(card).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش صفوف مش متطابقة</p>'}</div>
                 <div class="grid grid-cols-2 gap-1.5 mt-3">
                     <button onclick="attCleanMoveSel()" class="bg-violet-600 text-white py-2.5 rounded-xl text-[11px] font-black">انقل المحدد (${selN})</button>
-                    <button onclick="attCleanDelAsk(attCleanSelKeys())" class="bg-rose-600 text-white py-2.5 rounded-xl text-[11px] font-black">احذف المحدد (${selN})</button>
+                    <button onclick="attCleanDelSel()" class="bg-rose-600 text-white py-2.5 rounded-xl text-[11px] font-black">احذف المحدد (${selN})</button>
                 </div>`);
         }
-        function attCleanLinkAsk(k) {
+        function attCleanLinkAsk(i) {
             const g = groupById(GH.gid); if (!g) return;
-            const x = attLooseGroups(g).find(z => z.key === k); if (!x) return;
+            const key = attCleanKeyAt(i);
+            const x = (ACLEAN.list || [])[i];
+            if (!x) return;
+            ACLEAN.pick = key;
             openModal(`${modalHead('اربطه بطالب')}
                 <p class="text-[11px] text-slate-500 mb-2">${esc(x.name)} · ${x.rows.length} صف — اختار الطالب الصح من ${esc(g.name)}</p>
-                <div class="space-y-1.5 max-h-[55vh] overflow-y-auto">${(g.students || []).map(st => `<button onclick="attCleanLinkDo('${k}','${esc(String(st.id))}')" class="w-full text-right bg-slate-50 rounded-xl px-3 py-2.5 text-[11.5px] font-bold text-slate-800">${esc(st.name)}${st.sid != null ? '' : ' · من غير رقم'}</button>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش طلاب في المجموعة</p>'}</div>`);
+                <div class="space-y-1.5 max-h-[55vh] overflow-y-auto">${(g.students || []).map((st, j) => `<button onclick="attCleanLinkDo(${j})" class="w-full text-right bg-slate-50 rounded-xl px-3 py-2.5 text-[11.5px] font-bold text-slate-800">${esc(st.name)}${st.sid != null ? '' : ' · من غير رقم'}</button>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش طلاب في المجموعة</p>'}</div>`);
         }
-        function attCleanLinkDo(k, entryId) {
+        function attCleanLinkDo(j) {
             const g = groupById(GH.gid); if (!g) return;
-            const st = (g.students || []).find(x => String(x.id) === String(entryId)); if (!st) return;
+            const k = ACLEAN.pick;
+            const st = (g.students || [])[j];
+            if (k == null || !st) return;
             const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
             const rows = DB.get('attendance');
             let n = 0, d = '';
@@ -1474,28 +1488,44 @@
             DB.set('attendance', rows);
             attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: n, ok: true, how: 'ربط صفوف: ' + st.name });
             showToast('اتربط ' + n + ' صف بـ' + st.name);
+            ACLEAN.pick = null; GHA.key = null;
             renderContent(); attCleanOpen();
         }
-        function attCleanMovePick(k) { attCleanMoveApplyAsk([k]); }
+        function attCleanMoveAskIdx(i, gid) {
+            const k = attCleanKeyAt(i);
+            if (k == null) return;
+            ACLEAN.move = [k];
+            attCleanMoveAsk(gid);
+        }
+        function attCleanMovePick(i) {
+            const key = attCleanKeyAt(i);
+            if (key != null) ACLEAN.move = [key];
+            attCleanMoveApplyAsk();
+        }
         function attCleanMoveSel() {
             const keys = attCleanSelKeys();
             if (!keys.length) { showToast('اختار صف الأول', 'error'); return; }
-            attCleanMoveApplyAsk(keys);
+            ACLEAN.move = keys.slice();
+            attCleanMoveApplyAsk();
         }
-        function attCleanMoveApplyAsk(keys) {
+        function attCleanMoveApplyAsk() {
             const g = groupById(GH.gid); if (!g) return;
+            const keys = ACLEAN.move || [];
+            if (!keys.length) return;
             const others = gGroups().filter(z => String(z.id) !== String(g.id));
-            const names = keys.map(k => { const x = attLooseGroups(g).find(z => z.key === k); return x ? x.name : k; });
+            const names = keys.map(k => { const x = (ACLEAN.list || []).find(z => z.key === k); return x ? x.name : k; });
             openModal(`${modalHead('انقل لمجموعة')}
-                <p class="text-[11px] text-slate-500 mb-2">${keys.length} اسم · ${names.slice(0, 3).join('، ')}${names.length > 3 ? ' …' : ''} — الصفوف بتتنقل زي ما هي، مفيش حذف.</p>
-                <div class="space-y-1.5 max-h-[55vh] overflow-y-auto">${others.map(t => `<button onclick="attCleanMoveAsk(${JSON.stringify(keys)},'${esc(String(t.id))}')" class="w-full text-right bg-slate-50 rounded-xl px-3 py-2.5 text-[11.5px] font-bold text-slate-800">${esc(t.name)}</button>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش مجموعات تانية</p>'}</div>`);
+                <p class="text-[11px] text-slate-500 mb-2">${keys.length} اسم · ${esc(names.slice(0, 3).join('، '))}${names.length > 3 ? ' …' : ''} — الصفوف بتتنقل زي ما هي، مفيش حذف.</p>
+                <div class="space-y-1.5 max-h-[55vh] overflow-y-auto">${others.map(t => `<button onclick="attCleanMoveAsk('${esc(String(t.id))}')" class="w-full text-right bg-slate-50 rounded-xl px-3 py-2.5 text-[11.5px] font-bold text-slate-800">${esc(t.name)}</button>`).join('') || '<p class="text-[11px] text-slate-400 text-center py-4">مفيش مجموعات تانية</p>'}</div>`);
         }
-        function attCleanMoveAsk(keys, gid) {
+        function attCleanMoveAsk(gid) {
             const g = groupById(GH.gid); if (!g) return;
             const t = groupById(gid); if (!t) return;
+            const keys = ACLEAN.move || [];
+            if (!keys.length) { closeModal(); return; }
             const rows = DB.get('attendance');
             let n = 0, d = '';
-            (keys || []).forEach(k => {
+            keys.forEach(k => {
                 const entry = (t.students || []).find(st => nameNorm(st.name) === k);
                 const stu = entry ? (entry.sid != null ? studentById(entry.sid) : resolveStudent(entry.name)) : null;
                 rows.forEach(a => {
@@ -1509,37 +1539,52 @@
             DB.set('attendance', rows);
             attLogPush({ at: Date.now(), gid: t.id, gname: t.name, date: d, rows: n, ok: true, how: 'نقل صفوف من ' + g.name });
             showToast('اتنقل ' + n + ' صف لمجموعة ' + t.name);
+            ACLEAN.move = null; GHA.key = null;
             renderContent(); attCleanOpen();
         }
-        function attCleanDelAsk(keys) {
-            const g = groupById(GH.gid); if (!g) return;
-            keys = (keys || []).filter(Boolean);
+        function attCleanDelAskIdx(i) {
+            const key = attCleanKeyAt(i);
+            if (key != null) ACLEAN.del = [key];
+            attCleanDelAsk();
+        }
+        function attCleanDelSel() {
+            const keys = attCleanSelKeys();
             if (!keys.length) { showToast('اختار صف الأول', 'error'); return; }
-            let n = 0;
+            ACLEAN.del = keys.slice();
+            attCleanDelAsk();
+        }
+        function attCleanDelAsk() {
+            const g = groupById(GH.gid); if (!g) return;
+            const keys = (ACLEAN.del || []).filter(Boolean);
+            if (!keys.length) { showToast('اختار صف الأول', 'error'); return; }
             const rows = DB.get('attendance');
+            let n = 0;
             keys.forEach(k => { n += rows.filter(a => String(a.groupId || '') === String(g.id) && attRowNameKey(a) === k).length; });
             openModal(`${modalHead('حذف صفوف الحضور')}
                 <p class="text-sm text-slate-700 mb-1">هيتحذف <b>${n} صف حضور</b> من ${esc(g.name)}.</p>
                 <p class="text-[11px] text-slate-500 leading-5 mb-3">الحصص والدرجات مش هتتأثر. الحذف مش هيترجع.</p>
-                <button onclick="attCleanDelDo(${JSON.stringify(keys)})" class="w-full bg-rose-600 text-white py-3 rounded-xl text-xs font-black">أيوه، احذف</button>
+                <button onclick="attCleanDelDo()" class="w-full bg-rose-600 text-white py-3 rounded-xl text-xs font-black">أيوه، احذف</button>
                 <button onclick="attCleanOpen()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">رجوع</button>`);
         }
-        function attCleanDelDo(keys) {
+        function attCleanDelDo() {
             const g = groupById(GH.gid); if (!g) return;
+            const keys = (ACLEAN.del || []).filter(Boolean);
+            if (!keys.length) { closeModal(); return; }
             const before = DB.get('attendance').length;
-            const keep = DB.get('attendance').filter(a => !(String(a.groupId || '') === String(g.id) && (keys || []).indexOf(attRowNameKey(a)) !== -1));
+            const keep = DB.get('attendance').filter(a => !(String(a.groupId || '') === String(g.id) && keys.indexOf(attRowNameKey(a)) !== -1));
             const n = before - keep.length;
             if (!n) { closeModal(); return; }
             DB.set('attendance', keep);
             attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: '', rows: n, ok: true, how: 'حذف صفوف مش متطابقة' });
-            (keys || []).forEach(k => { delete ACLEAN.sel[k]; });
+            keys.forEach(k => { delete ACLEAN.sel[k]; });
+            ACLEAN.del = null; GHA.key = null;
             closeModal(); renderContent();
             showToast('اتحذف ' + n + ' صف');
         }
 
-        // ===== قراءة الحضور من السيرفر ومقارنته بالجهاز =====
-        const ATTSRV = { loading: false, ok: false, ym: null, gid: null, byDate: {}, rows: [], at: 0, error: '' };
-        async function attServerRows(gid, ym) {
+        // حالة قراءة السيرفر (كانت ضايعة فكانت بتكسر لوحة المقارنة)
+        const ATTSRV = { loading: false, ok: false, ym: null, gid: null, rows: [], byDate: {}, at: 0, error: '' };
+                async function attServerRows(gid, ym) {
             if (!(window.V2 && V2.readRows)) return { ok: false, error: 'مفيش قراءة من السيرفر' };
             if (!V2.session) return { ok: false, error: 'مش مسجل دخول' };
             const r = await V2.readRows('attendance', { eq: { group_id: String(gid) } });
@@ -11130,7 +11175,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-181"></script>
-    <script src="qbank.js?v=20261222v2-181"></script>
+    <script src="v2boot.js?v=20261222v2-182"></script>
+    <script src="qbank.js?v=20261222v2-182"></script>
 </body>
 </html>
