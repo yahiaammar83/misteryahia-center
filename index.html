@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-165 -->
+    <!-- build-stamp: 20261222v2-167 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-165"></script>
+    <script src="v2core.js?v=20261222v2-167"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -931,6 +931,7 @@
             if (s) stus.forEach(st => { if (getCell(g, s, st, 't') !== '') nT++; if (getCell(g, s, st, 'v') !== '') nV++; });
             const bits = [];
             if (a.saved) bits.push('حضور ' + a.pr + '/' + a.saved);
+            if (a.loose) bits.push('+' + a.loose + ' صف مش متطابق');
             if (nT || nV) bits.push('درجات ' + nT + 'ت · ' + nV + 'و');
             if (s && s.exam) bits.push('★ ' + ghubExamName(s));
             if (s && s.note) bits.push('ملاحظة');
@@ -1099,16 +1100,28 @@
         }
 
         // ---------- ٤) المجموعة: ٧ تبويبات ----------
+        // صف الحضور بيتطابق مع قايمة المجموعة بالمعرّف الأول (studentId)، وبعدين بمفتاح الطالب جوه
+        // المجموعة (entryId)، والاسم آخر حل — والاسم بيتقارن بعد تنضيف قوي (تشكيل/همزات/مسافات).
+        function attRowMatches(a, st) {
+            if (!a || !st) return false;
+            if (a.studentId != null && st.sid != null && String(a.studentId) === String(st.sid)) return true;
+            if (a.entryId != null && st.id != null && String(a.entryId) === String(st.id)) return true;
+            const an = nameNorm(a.studentName), sn = nameNorm(st.name);
+            return !!an && an === sn;
+        }
         function ghubAtt(g, date) {
             const stus = g.students || [];
             const rows = grpAttRows(g, date || ghubDate());
-            const isRoster = (a) => stus.some(st => (a.studentId != null && st.sid != null && String(a.studentId) === String(st.sid)) || nameKey(a.studentName) === nameKey(st.name));
-            const rr = rows.filter(isRoster);
+            const rr = rows.filter(a => stus.some(st => attRowMatches(a, st)));
+            const looseRows = rows.filter(a => !stus.some(st => attRowMatches(a, st)));
             return {
                 pr: rr.filter(a => a.status === 'حاضر').length,
                 lt: rr.filter(a => a.status === 'متأخر').length,
                 ab: rr.filter(a => a.status === 'غائب').length,
                 saved: rr.length,
+                rowsAll: rows.length,
+                loose: looseRows.length,
+                looseRows: looseRows,
                 rest: Math.max(0, stus.length - rr.length)
             };
         }
@@ -1307,6 +1320,7 @@
                     <div class="bg-slate-50 rounded-xl px-3 py-2"><p class="text-[10px] text-slate-400 font-bold">منهم النهاردة</p><p class="text-xs font-black text-slate-700 mt-0.5">${todayRows}</p></div>
                 </div>
                 ${err ? `<p class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 mt-2 leading-5">آخر خطأ: ${esc(err)}</p>` : ''}
+                ${attWhereHTML()}
                 ${(() => {
                     const log = attLogAll();
                     if (!log.length) return '<p class="text-[11px] text-slate-400 mt-3">مفيش عمليات حفظ متسجلة على الجهاز ده لسه.</p>';
@@ -1318,6 +1332,43 @@
                     </div>`).join('')}</div>`;
                 })()}
                 <button onclick="attDiagFlush()" class="w-full mt-3 bg-slate-800 text-white py-2.5 rounded-xl text-xs font-bold">جرّب المزامنة دلوقتي</button>
+            </div>`;
+        }
+        // «فين الحضور متخزن فعلًا»: كل تاريخ على الجهاز وعدد صفوفه — عشان يبان لو الحفظ راح على يوم تاني
+        function attWhereHTML() {
+            const g = groupById(GH.gid);
+            if (!g) return '';
+            const ym = ghubYm();
+            const rows = DB.get('attendance').filter(a => String(a.groupId || '') === String(g.id));
+            const byDate = {};
+            rows.forEach(a => { const d = String(a.date || ''); byDate[d] = (byDate[d] || 0) + 1; });
+            const sess = grpMonthDates(g, ym).map(x => String(x.date));
+            const dates = Object.keys(byDate).sort();
+            const inMonth = dates.filter(d => d.slice(0, 7) === ym);
+            const outMonth = dates.filter(d => d.slice(0, 7) !== ym);
+            const line = (d, n, hasSess) => `<div class="flex items-center gap-1.5 bg-slate-50 rounded-lg px-2 py-1.5">
+                <span class="text-[10px] font-black ${n ? 'text-emerald-700' : 'text-rose-700'}">${n || '✕'}</span>
+                <span class="flex-1 text-[10px] font-bold text-slate-700">${esc(fmtDate(d))}${hasSess ? '' : ' · مش في حصص الشهر'}</span>
+                <span class="text-[9.5px] text-slate-400">${n ? n + ' صف' : 'مفيش صفوف'}</span>
+            </div>`;
+            const missing = sess.filter(d => !byDate[d]);
+            const stus = g.students || [];
+            const loose = rows.filter(a => !stus.some(st => attRowMatches(a, st)));
+            const gids = {}; gGroups().forEach(x => { gids[String(x.id)] = 1; });
+            const orphans = DB.get('attendance').filter(a => !gids[String(a.groupId || '')]);
+            return `<div class="mt-3">
+                <p class="text-[10px] font-black text-slate-500 mb-1">فين الحضور متخزن فعلًا — ${esc(g.name)}</p>
+                <div class="space-y-1">
+                    ${inMonth.map(d => line(d, byDate[d] || 0, sess.indexOf(d) !== -1)).join('') || '<p class="text-[10px] text-slate-400">مفيش صفوف حضور متخزنة للمجموعة دي الشهر ده.</p>'}
+                </div>
+                ${outMonth.length ? `<p class="text-[10px] font-black text-amber-700 mt-2 mb-1">صفوف على شهور تانية</p><div class="space-y-1">${outMonth.map(d => line(d, byDate[d] || 0, true)).join('')}</div>` : ''}
+                ${missing.length ? `<p class="text-[10px] font-bold text-rose-700 mt-2 leading-5">حصص من غير صفوف حضور: ${missing.map(d => fmtDate(d)).join(' · ')}</p>` : ''}
+                ${loose.length ? `<p class="text-[10px] font-black text-amber-800 mt-2 mb-1">صفوف حضور مش متطابقة مع قايمة المجموعة (${loose.length})</p>
+                <div class="space-y-1">${loose.slice(0, 12).map(a => `<div class="flex items-center gap-1.5 bg-amber-50 rounded-lg px-2 py-1.5">
+                    <span class="flex-1 text-[10px] font-bold text-amber-900 truncate">${esc(a.studentName || 'من غير اسم')} · ${esc(fmtDate(String(a.date || '')))}</span>
+                    <span class="text-[9px] text-amber-700 shrink-0">${a.studentId != null ? 'id ' + esc(String(a.studentId)) : 'من غير id'}${a.entryId ? ' · ' + esc(String(a.entryId)) : ''}</span>
+                </div>`).join('')}</div>` : ''}
+                ${orphans.length ? `<p class="text-[10px] font-bold text-rose-700 mt-2 leading-5">فيه ${orphans.length} صف حضور لمجموعة مش موجودة في الجهاز — صاحبها اتشالت أو اتغير معرّفها.</p>` : ''}
             </div>`;
         }
         function attDiagFlush() {
@@ -1345,7 +1396,18 @@
             if (st.s === 'saving') return '<span class="text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-[8px] ml-1"></i>بيتحفظ…</span>';
             if (st.s === 'saved') return '<span class="text-emerald-600">✓ اتحفظ ' + attClock(st.at) + '</span>';
             if (st.s === 'pending') return '<span class="text-amber-600">⏳ مستني المزامنة</span>';
+            if (st.s === 'local') return '<span class="text-slate-500">محفوظ على الجهاز — مش متزامن</span>';
             return '<span class="text-rose-600">✕ مش اتحفظ — <button type="button" onclick="ghubAttRetry(\'' + eid + '\')" class="underline font-black">حاول تاني</button></span>';
+        }
+        // بعد أي حفظ: السطر الأخضر وقايمة «حصص الشهر» بيتحدثوا لوحدهم (من غير خروج ورجوع)
+        function ghubAfterSave() {
+            try {
+                const box = document.getElementById('gha-lastsave');
+                if (box) box.innerHTML = ghubLastSaveHTML();
+            } catch (e) { }
+            try {
+                if (GH.tab === 'month' && !GH.sess) renderContent();
+            } catch (e) { }
         }
         function ghubAttMark(eid) {
             const el = document.getElementById('gha-s-' + eid);
@@ -1390,11 +1452,21 @@
                 date: d,
                 groupId: g.id,
                 groupName: g.name,
+                entryId: st.id,
                 savedAt: Date.now()
             });
             DB.set('attendance', keep);
             ensureSessFor(g.id, d);
+            // مش بنقول «اتحفظ» غير لما الصف يكون موجود فعلًا في التخزين بنفس المجموعة ونفس تاريخ الشاشة
+            const storedRow = DB.get('attendance').some(a => String(a.groupId || '') === String(g.id) && String(a.date) === d &&
+                ((a.studentId != null && stu && String(a.studentId) === String(stu.id)) || nameKey(a.studentName) === nameKey(st.name)));
+            if (!storedRow) {
+                AUTOSAVE.state[eid] = { s: 'failed', at: Date.now(), err: 'الصف مش موجود في التخزين بعد الحفظ' };
+                ghubAttMark(eid);
+                return;
+            }
             const wrote1 = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
+            ghubAfterSave();
             attPerKeySet(g.id, d, wrote1);
             attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: 1, ok: true, how: 'تلقائي: ' + st.name });
             if (typeof dropAttIndex === 'function') { try { dropAttIndex(); } catch (e) { } }
@@ -1407,6 +1479,8 @@
                 const err = (window.V2 && V2.lastError) ? String(V2.lastError) : '';
                 const net = (window.V2 && V2.net) ? V2.net : 'online';
                 if (err) { AUTOSAVE.state[eid] = { s: 'failed', at: Date.now(), err: err }; AUTOSAVE.lastErr = err; ghubAttMark(eid); return; }
+                // من غير جلسة مفيش رفع للسيرفر: بنقول محفوظ على الجهاز بس، مش «اتحفظ»
+                if (!(window.V2 && V2.session)) { AUTOSAVE.state[eid] = { s: 'local', at: Date.now() }; ghubAttMark(eid); ghubAutoClean(); return; }
                 if (pending === 0) { AUTOSAVE.state[eid] = { s: 'saved', at: Date.now() }; AUTOSAVE.lastErr = ''; ghubAttMark(eid); ghubAutoClean(); return; }
                 if (Date.now() - t0 > 9000) { AUTOSAVE.state[eid] = { s: 'pending', at: Date.now() }; ghubAttMark(eid); return; }
                 setTimeout(check, 350);
@@ -1509,7 +1583,8 @@
                     status: GHA.att[st.id] || 'حاضر',
                     date: d,
                     groupId: g.id,
-                    groupName: g.name
+                    groupName: g.name,
+                    entryId: st.id
                 });
                 n++;
             });
@@ -1985,7 +2060,7 @@
                     <div id="gha-counts">${ghubAttCountsHTML()}</div>
                     <div id="gha-list" class="space-y-1.5 mt-2">${ghubAttListHTML(g, stus)}</div>
                     <div id="gha-dirty">${ghubDirtyHTML()}</div>
-                    ${ghubLastSaveHTML()}
+                    <div id="gha-lastsave">${ghubLastSaveHTML()}</div>
                     <button onclick="ghubAttSave()" class="w-full mt-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">حفظ الحضور</button>
                     ${ghubAttDeleteBtnHTML()}
                 </div>`;
@@ -10290,7 +10365,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-165"></script>
-    <script src="qbank.js?v=20261222v2-165"></script>
+    <script src="v2boot.js?v=20261222v2-167"></script>
+    <script src="qbank.js?v=20261222v2-167"></script>
 </body>
 </html>
