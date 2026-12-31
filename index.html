@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-162 -->
+    <!-- build-stamp: 20261222v2-165 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-162"></script>
+    <script src="v2core.js?v=20261222v2-165"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -4042,14 +4042,34 @@
             return d.map(x => fmtDate(x)).join('، ');
         }
 
+        // تغطية الحضور لكل المجموعات في الشهر (للتنبيه في الغياب المتكرر)
+        function monthCovAll(ym) {
+            const t = todayISO();
+            let total = 0, done = 0;
+            gGroups().forEach(g => {
+                const rows = DB.get('attendance');
+                grpMonthDates(g, ym).forEach(x => {
+                    const d = String(x.date || '');
+                    if (d.length !== 10 || d > t) return;
+                    total++;
+                    if (rows.some(a => String(a.groupId) === String(g.id) && String(a.date) === d)) done++;
+                });
+            });
+            return { total: total, done: done, short: total > 0 && done < total };
+        }
         function absCardHTML() {
             const list = absStreaks();
             if (!list.length) return '';
+            const cov = monthCovAll(todayISO().slice(0, 7));
             return `<div class="bg-rose-50 border border-rose-200 rounded-2xl p-4">
                 <div class="flex justify-between items-center mb-2">
                     <h3 class="text-sm font-black text-rose-800 flex items-center gap-1.5"><i class="fa-solid fa-triangle-exclamation text-[13px]"></i> غياب متكرر</h3>
                     <span class="text-[10px] font-bold text-rose-600">${list.length} طالب</span>
                 </div>
+                ${cov.short ? `<button onclick="switchTab('missing')" class="w-full text-right bg-white border border-amber-200 rounded-xl px-3 py-2 mb-2">
+                    <p class="text-[10.5px] font-black text-amber-800">الحساب ممكن يكون ناقص — الحضور مسجل على ${cov.done} حصة من ${cov.total}</p>
+                    <p class="text-[10px] text-amber-700 mt-0.5">فيه حصص من غير حضور، فممكن يكون فيه غياب مش محسوب. اضغط تسجّلها.</p>
+                </button>` : ''}
                 <div class="space-y-2">${list.map(x => `<div class="bg-white rounded-xl p-2.5 flex justify-between items-center gap-2 border border-rose-100">
                     <button onclick="openStudent('${esc(String(x.stu.id))}')" class="min-w-0 text-right flex-1">
                         <p class="text-[11px] font-bold text-slate-700 truncate">${esc(x.stu.name)}</p>
@@ -9196,6 +9216,8 @@
                     exams.push({ name: ghubExamName(x), mark: markText(v), max: sessMax(g, x, 'm') });
                 });
             }
+            const cov = attCoverageOf(st, ym);
+            const attShort = cov.total > 0 && cov.done < cov.total;
             const attN = d.present + d.late + d.absent;
             const attPct = attN ? Math.round((d.present + d.late) / attN * 100) : null;
             const gr = (d.grades || [])[0] || null;
@@ -9208,10 +9230,11 @@
                 ym: ym,
                 monthText: monthLabel(ym),
                 present: d.present, late: d.late, absent: d.absent, attN: attN, attPct: attPct,
+                attTotal: cov.total, attDone: cov.done, attShort: attShort,
                 avgT: gr ? gr.avgT : null, scaleT: gr ? gr.scaleT : null,
                 avgV: gr ? gr.avgV : null, scaleV: gr ? gr.scaleV : null,
                 exams: exams,
-                points: points, rank: rank, rankN: rankN,
+                points: points, rank: attShort ? null : rank, rankN: attShort ? null : rankN, rankBlocked: !!attShort && rank != null,
                 note: (PAR.note || st.parNote || '').trim(),
                 money: canMoney ? { paid: d.paid, due: d.due ? d.due.remaining : 0, total: d.due ? d.due.total : 0 } : null,
                 showMoney: !!(canMoney && PAR.showMoney),
@@ -9259,10 +9282,11 @@
             // صناديق الحضور
             y += 50;
             const bw = (W - 120 - 30) / 3, bh = 130;
+            const per = (n) => (d.attTotal ? n + ' من ' + d.attTotal : String(n));
             const boxes = [
-                { t: 'حضور', v: String(d.present), c: '#059669', bg: '#ecfdf5' },
-                { t: 'غياب', v: String(d.absent), c: '#e11d48', bg: '#fff1f2' },
-                { t: 'تأخير', v: String(d.late), c: '#d97706', bg: '#fffbeb' }
+                { t: d.attTotal ? 'حضور (من ' + d.attTotal + ' حصة)' : 'حضور', v: per(d.present), c: '#059669', bg: '#ecfdf5' },
+                { t: d.attTotal ? 'غياب (من ' + d.attTotal + ' حصة)' : 'غياب', v: per(d.absent), c: '#e11d48', bg: '#fff1f2' },
+                { t: d.attTotal ? 'تأخير (من ' + d.attTotal + ' حصة)' : 'تأخير', v: per(d.late), c: '#d97706', bg: '#fffbeb' }
             ];
             boxes.forEach((b, i) => {
                 const x = W - 60 - bw - i * (bw + 15);
@@ -9274,6 +9298,15 @@
                 ctx.fillText(b.t, x + bw / 2, y + 112);
                 ctx.textAlign = 'right';
             });
+            // تحذير التغطية
+            if (d.attShort) {
+                y += bh + 46;
+                ctx.fillStyle = '#fff1f2'; ctx.beginPath();
+                if (ctx.roundRect) { ctx.roundRect(60, y - 34, W - 120, 62, 18); ctx.fill(); } else ctx.fillRect(60, y - 34, W - 120, 62);
+                ctx.fillStyle = '#be123c'; parFont(ctx, 26, '900'); ctx.textAlign = 'right';
+                ctx.fillText('الحضور مسجل على ' + d.attDone + ' حصة من ' + d.attTotal + ' — الأرقام تحت ناقصة', W - 90, y + 6);
+                y += 30;
+            }
             // نسبة الحضور
             y += bh + 60;
             ctx.fillStyle = '#0f172a'; parFont(ctx, 30, 'bold');
@@ -9373,7 +9406,12 @@
                         <input id="par-money-tgl" type="checkbox" checked onchange="PAR.showMoney=this.checked;parPreview()" class="w-4 h-4 accent-emerald-600">
                         <span class="text-[11px] font-bold text-emerald-800">إظهار المدفوع والمتبقي في التقرير</span>
                     </label>` : ''}
-                    <button onclick="parSend()" class="w-full bg-emerald-600 text-white py-3 rounded-xl text-xs font-black"><i class="fa-brands fa-whatsapp ml-1"></i>ابعت لولي الأمر</button>
+                    ${d.attShort ? `<div class="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                        <p class="text-[11px] font-black text-rose-700">الحضور مسجل على ${d.attDone} من ${d.attTotal} حصة</p>
+                        <p class="text-[11px] text-rose-700 leading-5 mt-1">الأرقام والنقاط والترتيب مش هيتبعتوا ناقصين — سجل الحضور الناقص الأول.</p>
+                        <button type="button" onclick="closeModal(); switchTab('missing')" class="w-full mt-2 bg-rose-600 text-white py-2 rounded-lg text-[11px] font-black">افتح الحصص الناقصة</button>
+                    </div>` : ''}
+                    <button onclick="parSend()" class="${d.attShort ? 'bg-slate-300' : 'bg-emerald-600'} w-full text-white py-3 rounded-xl text-xs font-black"><i class="fa-brands fa-whatsapp ml-1"></i>${d.attShort ? 'الإرسال موقوف — سجل الحضور' : 'ابعت لولي الأمر'}</button>
                     <div class="grid grid-cols-2 gap-2">
                         <button onclick="parPrint()" class="bg-indigo-600 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-file-pdf text-[11px] ml-1"></i>حمّل PDF</button>
                         <button onclick="parSaveImg()" class="bg-slate-800 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-download text-[11px] ml-1"></i>حمّل صورة</button>
@@ -9410,7 +9448,8 @@
         function parShortText(d) {
             const bits = [];
             bits.push('تقرير ' + d.name + ' · ' + d.monthText);
-            if (d.attPct != null) bits.push('الحضور ' + d.attPct + '%');
+            if (d.attShort) bits.push('الحضور ' + d.present + ' من ' + d.attTotal + ' حصة (فيه حصص من غير حضور)');
+            else if (d.attPct != null) bits.push('الحضور ' + d.attPct + '%');
             if (d.avgT != null) bits.push('التسميع ' + f1(d.avgT) + ' من ' + d.scaleT);
             if (d.avgV != null) bits.push('الواجب ' + f1(d.avgV) + ' من ' + d.scaleV);
             bits.push('إدارة سنتر المستقبل');
@@ -9430,6 +9469,7 @@
         async function parSend() {
             const d = parCurrent();
             if (!d) return;
+            if (d.attShort) { showToast('الحضور مسجل على ' + d.attDone + ' من ' + d.attTotal + ' حصة — سجل الناقص الأول', 'error'); return; }
             const intl = parIntl(document.getElementById('par-phone') ? document.getElementById('par-phone').value : d.phone);
             if (!intl) { showToast('اكتب رقم ولي الأمر الأول', 'error'); const el = document.getElementById('par-phone'); if (el) el.focus(); return; }
             parSaveNote();
@@ -9703,6 +9743,26 @@
             return { due: due, name: stu.name || '', present: present, late: late, absent: absent, grades: grades, pays: pays, paid: paid, grade: stu.grade || '', groups: groupNames };
         }
 
+        // تغطية الحضور في الشهر: كام حصة في سجل المجموعة عليها صفوف حضور فعلًا
+        function attCoverageOf(student, ym) {
+            const s0 = resolveStudent(student);
+            const gs = groupsOfStudent(s0);
+            const t = todayISO();
+            let total = 0, done = 0;
+            const gaps = [];
+            gs.forEach(g => {
+                const rows = DB.get('attendance');
+                grpMonthDates(g, ym).forEach(x => {
+                    const d = String(x.date || '');
+                    if (d.length !== 10 || d > t) return;
+                    total++;
+                    const has = rows.some(a => String(a.groupId) === String(g.id) && String(a.date) === d);
+                    if (has) done++; else gaps.push({ gid: g.id, gname: g.name, date: d });
+                });
+            });
+            return { total: total, done: done, gaps: gaps };
+        }
+
         function monthReportText(student, ym) {
             const d = monthReportData(student, ym);
             const name = d.name;
@@ -9752,11 +9812,12 @@
                         <select id="mr-month" onchange="genMonthReport()" class="${inputCls}">${monthOptions(8)}</select>
                     </div>
                     <div id="mr-summary" class="grid grid-cols-3 gap-2"></div>
+                    <div id="mr-warn"></div>
                     <div><label class="${lblCls}">التقرير (تقدر تعدله)</label>
                         <textarea id="mr-text" rows="11" class="${inputCls} leading-6"></textarea>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
-                        <button type="button" onclick="copyMonthReport()" class="py-3 rounded-xl bg-slate-800 text-white text-xs font-bold">نسخ التقرير</button>
+                        <button type="button" id="mr-copy" onclick="copyMonthReport()" class="py-3 rounded-xl bg-slate-800 text-white text-xs font-bold">نسخ التقرير</button>
                         <a id="mr-wa" href="#" target="_blank" class="py-3 rounded-xl bg-emerald-600 text-white text-xs font-bold text-center">واتساب</a>
                     </div>
                     <button type="button" onclick="closeModal()" class="w-full text-slate-500 py-2 text-xs font-bold">إغلاق</button>
@@ -9778,7 +9839,30 @@
             const digits = String(st && st.phone || '').replace(/\D/g, '');
             const intl = digits.startsWith('20') ? digits : (digits.startsWith('0') ? '2' + digits : digits);
             const wa = document.getElementById('mr-wa');
-            wa.href = intl ? 'https://wa.me/' + intl + '?text=' + encodeURIComponent(txt) : '#';
+            // التقرير ما يتبعتش بنسبة حضور ناقصة: لازم كل حصص الشهر عليها حضور
+            const cov = attCoverageOf(st, ym);
+            const warn = document.getElementById('mr-warn');
+            const copyBtn = document.getElementById('mr-copy');
+            if (warn) {
+                if (cov.total && cov.done < cov.total) {
+                    warn.innerHTML = `<div class="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                        <p class="text-[11px] font-black text-rose-700">الحضور مسجل على ${cov.done} حصة من ${cov.total}</p>
+                        <p class="text-[11px] text-rose-700 leading-5 mt-1">فيه ${cov.total - cov.done} حصة من غير حضور — سجلها الأول عشان التقرير ما يطلعش بنسبة غلط.</p>
+                        <button type="button" onclick="closeModal(); switchTab('missing')" class="w-full mt-2 bg-rose-600 text-white py-2 rounded-lg text-[11px] font-black">افتح الحصص الناقصة</button>
+                    </div>`;
+                    wa.removeAttribute('href');
+                    wa.setAttribute('onclick', "showToast('فيه حصص من غير حضور — سجلها الأول','error'); return false;");
+                    wa.className = 'py-3 rounded-xl bg-slate-300 text-white text-xs font-bold text-center';
+                    wa.style.pointerEvents = 'auto';
+                    if (copyBtn) { copyBtn.disabled = true; copyBtn.className = 'py-3 rounded-xl bg-slate-300 text-white text-xs font-bold'; copyBtn.textContent = 'سجل الحضور الأول'; }
+                } else {
+                    warn.innerHTML = cov.total ? `<div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"><p class="text-[11px] font-black text-emerald-700">الحضور مسجل على كل حصص الشهر (${cov.done} من ${cov.total})</p></div>` : '';
+                    if (copyBtn) { copyBtn.disabled = false; copyBtn.className = 'py-3 rounded-xl bg-slate-800 text-white text-xs font-bold'; copyBtn.textContent = 'نسخ التقرير'; }
+                    wa.className = 'py-3 rounded-xl bg-emerald-600 text-white text-xs font-bold text-center';
+                    wa.removeAttribute('onclick');
+                }
+            }
+            wa.href = (cov.total && cov.done < cov.total) ? '#' : (intl ? 'https://wa.me/' + intl + '?text=' + encodeURIComponent(txt) : '#');
             if (!intl) wa.setAttribute('title', 'مفيش رقم لولي الأمر');
         }
 
@@ -10206,7 +10290,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-162"></script>
-    <script src="qbank.js?v=20261222v2-162"></script>
+    <script src="v2boot.js?v=20261222v2-165"></script>
+    <script src="qbank.js?v=20261222v2-165"></script>
 </body>
 </html>
