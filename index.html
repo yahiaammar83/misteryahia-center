@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-175 -->
+    <!-- build-stamp: 20261222v2-176 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-175"></script>
+    <script src="v2core.js?v=20261222v2-176"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -1555,6 +1555,59 @@
             showToast('اتنزل ' + add.length + ' صف من السيرفر');
             renderContent();
         }
+        // ===== استرجاع صفوف الحضور اللي اتشالت من السيرفر (الحذف على السيرفر بيعلّم deleted_at) =====
+        const ATTDEL = { loading: false, ok: false, gid: null, rows: [], byDate: {}, at: 0, error: '' };
+        async function attDeletedRead() {
+            const g = groupById(GH.gid); if (!g) return;
+            if (!(window.V2 && V2.readRows)) { showToast('مفيش قراءة من السيرفر', 'error'); return; }
+            if (!V2.session) { showToast('مش مسجل دخول', 'error'); return; }
+            ATTDEL.loading = true; renderContent();
+            const r = await V2.readRows('attendance', { eq: { group_id: String(g.id) } });
+            ATTDEL.loading = false; ATTDEL.at = Date.now(); ATTDEL.gid = String(g.id);
+            if (!r.ok) { ATTDEL.ok = false; ATTDEL.error = r.error || 'القراءة فشلت'; ATTDEL.rows = []; ATTDEL.byDate = {}; }
+            else {
+                const del = (r.rows || []).filter(x => x && x.deleted_at && x.data);
+                ATTDEL.ok = true; ATTDEL.rows = del;
+                const m = {}; del.forEach(x => { const d = String(x.data.date || ''); m[d] = (m[d] || 0) + 1; });
+                ATTDEL.byDate = m;
+            }
+            renderContent();
+        }
+        async function attDeletedRestore(date) {
+            const g = groupById(GH.gid); if (!g) return;
+            if (!(window.V2 && V2.backend)) { showToast('مفيش اتصال بالسيرفر', 'error'); return; }
+            const rows = (ATTDEL.rows || []).filter(x => String(x.data.date || '') === String(date));
+            if (!rows.length) return;
+            const ops = rows.map(x => ({ t: 'attendance', id: x.id, group_id: x.group_id, date: x.data.date || null, data: x.data, del: false }));
+            let res = null;
+            try { res = await V2.backend().push(ops); } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
+            if (!res || !res.ok) { showToast('الاسترجاع فشل: ' + ((res && res.error) || 'خطأ'), 'error'); return; }
+            const local = DB.get('attendance'); const have = {}; local.forEach(a => { have[String(a.id)] = 1; });
+            const add = rows.map(x => x.data).filter(a => a && a.id != null && !have[String(a.id)]);
+            if (add.length) DB.set('attendance', local.concat(add));
+            attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: String(date), rows: add.length, ok: true, how: 'استرجاع من السيرفر' });
+            showToast('اترجّع ' + rows.length + ' صف على ' + fmtDate(date));
+            attDeletedRead();
+        }
+        function attDeletedPanelHTML() {
+            const g = groupById(GH.gid);
+            if (!g) return '';
+            const head = `<div class="flex items-center justify-between mt-3 mb-1">
+                <p class="text-[10px] font-black text-slate-500">صفوف اتشالت من السيرفر</p>
+                <button onclick="attDeletedRead()" class="text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-xl">${ATTDEL.loading ? 'بيقرأ…' : 'اقرأ المحذوف'}</button>
+            </div>`;
+            if (ATTDEL.loading) return head + `<p class="text-[10px] text-slate-400">بستنى السيرفر…</p>`;
+            if (ATTDEL.error) return head + `<p class="text-[10px] font-bold text-rose-700">${esc(ATTDEL.error)}</p>`;
+            if (!ATTDEL.ok) return head + `<p class="text-[10px] text-slate-400">اضغط «اقرأ المحذوف» تشوف اللي اتشال من السيرفر وتقدر ترجّعه.</p>`;
+            const dates = Object.keys(ATTDEL.byDate).sort();
+            if (!dates.length) return head + `<p class="text-[10px] font-bold text-emerald-700">مفيش صفوف محذوفة على السيرفر للمجموعة دي.</p>`;
+            return head + `<div class="space-y-1">${dates.map(d => `<div class="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1.5">
+                    <span class="flex-1 text-[10px] font-bold text-rose-800">${esc(fmtDate(d))}</span>
+                    <span class="text-[10px] font-black text-rose-700">${ATTDEL.byDate[d]} صف</span>
+                    <button onclick="attDeletedRestore('${esc(String(d))}')" class="text-[10px] font-black text-white bg-rose-600 px-2 py-1 rounded-lg">رجّعهم</button>
+                </div>`).join('')}</div>
+                <p class="text-[9.5px] text-slate-400 mt-1">آخر قراءة ${esc(attClock(ATTDEL.at))}</p>`;
+        }
         function attServerPanelHTML() {
             const g = groupById(GH.gid);
             if (!g) return '';
@@ -1624,6 +1677,7 @@
                 </div>`).join('')}</div>` : ''}
                 ${orphans.length ? `<p class="text-[10px] font-bold text-rose-700 mt-2 leading-5">فيه ${orphans.length} صف حضور لمجموعة مش موجودة في الجهاز — صاحبها اتشالت أو اتغير معرّفها.</p>` : ''}
                 ${attServerPanelHTML()}
+                ${attDeletedPanelHTML()}
             </div>`;
         }
         function attDiagFlush() {
@@ -1851,15 +1905,32 @@
                     </div>`;
             }).join('');
         }
+        // «الكل حاضر» بيعلم الكل ويحفظ — ومابيشيلش تعليم حد أبدًا.
+        // (قبل كده الدوسة التانية كانت بتشيل التعليم وتكتب صفر صفوف، فحضور اليوم كان بيتمسح)
         function ghubAttAll(v) {
             const g = groupById(GH.gid); if (!g) return;
-            const stus = g.students || [];
-            // لو الكل متعلم خلاص: الدوسة التانية بتشيل التعليم كله
-            const allOn = stus.length > 0 && stus.every(st => GHA.att[st.id] === v);
-            stus.forEach(st => { GHA.att[st.id] = allOn ? '' : v; });
+            (g.students || []).forEach(st => { GHA.att[st.id] = v; });
             GHA.dirty = true;
             renderContent();
-            ghubAttSave();   // «الكل حاضر» بيتحفظ على طول كمان
+            ghubAttSave();
+        }
+        // مسح تعليم الحضور: خطوة لوحدها وبمقصود، ومابتلمسش الصفوف المحفوظة
+        function ghubAttClearAll() {
+            const g = groupById(GH.gid); if (!g) return;
+            const d = ghubDate();
+            const saved = ghubAttRowsCount(g.id, d);
+            openModal(`${modalHead('مسح تعليم الحضور')}
+                <p class="text-sm text-slate-700 mb-1">هيتشال تعليم الحضور لكل الطلبة على <b>${esc(fmtDate(d))}</b> في ${esc(g.name)}.</p>
+                ${saved ? `<p class="text-[11px] text-rose-700 font-bold leading-5 mb-2">فيه ${saved} صف حضور محفوظ على اليوم ده. المسح ده مش بيمسحهم — لو عايز تمسحهم استخدم «حذف تسجيل الحصة».</p>` : ''}
+                <button onclick="ghubAttClearAllDo()" class="w-full bg-rose-600 text-white py-3 rounded-xl text-xs font-black">أيوه، امسح التعليم</button>
+                <button onclick="closeModal()" class="w-full mt-2 text-slate-500 py-2 text-xs font-bold">إلغاء</button>`);
+        }
+        function ghubAttClearAllDo() {
+            const g = groupById(GH.gid); if (!g) return;
+            (g.students || []).forEach(st => { GHA.att[st.id] = ''; });
+            GHA.dirty = false; AUTOSAVE.state = {};
+            closeModal(); renderContent();
+            showToast('اتشال تعليم الحضور — الصفوف المحفوظة زي ما هي');
         }
         // الحفظ: نفس شكل صف الحضور بالظبط، وبيستبدل صفوف طلاب القايمة بس
         function ghubAttSave() {
@@ -1890,6 +1961,13 @@
                 });
                 n++;
             });
+            const hadRows = ghubAttRowsCount(g.id, d);
+            if (!n && hadRows) {
+                // حماية: مفيش حد متعلم + فيه حضور محفوظ = الحفظ مابيمسحش حاجة
+                showToast('مفيش حد متعلم — الحفظ مش هيمسح الحضور المحفوظ', 'error');
+                renderContent();
+                return;
+            }
             DB.set('attendance', out);
             if (n) ensureSessFor(g.id, d);
             const wrote = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
@@ -1897,6 +1975,9 @@
             attPerKeySet(g.id, d, wrote);
             attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: wrote, ok: wrote > 0, how: 'زرار الحفظ' });
             GHA.dirty = false;
+            // علامة الحفظ تحت كل اسم — نفس اللي بتظهر مع الحفظ الفوري
+            const st = (window.V2 && V2.session) ? 'saved' : 'local';
+            (g.students || []).forEach(x => { if (GHA.att[x.id]) AUTOSAVE.state[x.id] = { s: st, at: Date.now() }; });
             try { dropAttIndex(); } catch (e) { }
             showToast(n ? ('✓ اتحفظ ' + n + ' طالب · ' + attClock(Date.now())) : 'مفيش حد متعلم — مفيش تسجيل اتحفظ', n ? 'success' : 'error');
             renderContent();
@@ -2500,7 +2581,8 @@
                 panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
                     <div class="flex items-center justify-between mb-2">
                         <p class="text-[11px] font-black text-slate-500">${esc(fmtDate(d))}</p>
-                        <button onclick="ghubAttAll('حاضر')" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl">${ghubAttAllToggleLabel()}</button>
+                        <button onclick="ghubAttAll('حاضر')" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl">الكل حاضر</button>
+                        ${ghubAttCounts().u < ghubAttCounts().total ? `<button onclick="ghubAttClearAll()" class="text-[10px] font-black text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-xl">مسح التعليم</button>` : ''}
                     </div>
                     <div class="grid grid-cols-2 gap-1.5 mb-2">
                         <button onclick="ghubMovePick()" class="text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-arrow-left text-[9px] ml-1"></i>نقل إلى مجموعة</button>
@@ -10835,7 +10917,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-175"></script>
-    <script src="qbank.js?v=20261222v2-175"></script>
+    <script src="v2boot.js?v=20261222v2-176"></script>
+    <script src="qbank.js?v=20261222v2-176"></script>
 </body>
 </html>
