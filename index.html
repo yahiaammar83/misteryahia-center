@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-178 -->
+    <!-- build-stamp: 20261222v2-180 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-178"></script>
+    <script src="v2core.js?v=20261222v2-180"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -2933,9 +2933,15 @@
 
         function filterStudents(query) {
             GR.q = String(query || '');
-            const q = String(query || '').toLowerCase();
-            const rows = AR.show ? archivedStudents().map(s => ({ s })) : studentsForFilter();
-            const filtered = rows.filter(r => String(rowName(r) || '').toLowerCase().includes(q) || String(rowSubject(r) || '').toLowerCase().includes(q));
+            const q = nameNormKey(query);
+            const raw = String(query || '').toLowerCase();
+            // البحث بيدور في كل الطلاب مش في فلتر المجموعة المفتوح بس — عشان مفيش طالب يختفي
+            const rows = AR.show
+                ? archivedStudents().map(s => ({ s }))
+                : (q ? DB.get('students').map(s => ({ s })) : studentsForFilter());
+            // البحث بنفس تنضيف الأسماء اللي بيتحسب بيه «مسجل بالفعل» — عشان لو الاسم فيه تشكيل
+            // أو همزة مختلفة يطلع في البحث زي ما بيطلع في التنبيه
+            const filtered = rows.filter(r => !q || nameNormKey(rowName(r) || '').includes(q) || String(rowSubject(r) || '').toLowerCase().includes(raw));
             const container = document.getElementById('students-list');
             if (!container) return;
             const streaks = absStreakMap();     // محفوظة من آخر رسم للشاشة، مش بتتحسب مع كل حرف
@@ -8795,6 +8801,21 @@
             renderContent(); openGroupRoster(g.id); showToast('تمت إضافة الطلاب');
         }
 
+        // «افتح الطالب» / «افتح مجموعته»: أي «مسجل بالفعل» لازم يوديه على مكانه بالظبط
+        function dupWhereHTML(e) {
+            if (!e) return '';
+            if (e.kind === 'student' && e.sid != null) {
+                const st = studentById(e.sid);
+                const arc = st && st.archived;
+                return `<button onclick="openStudent('${esc(String(e.sid))}')" class="mt-1 w-full text-[10px] font-black text-white bg-indigo-600 py-1.5 rounded-lg">افتح الطالب${arc ? ' (مؤرشف)' : ''}</button>`;
+            }
+            if (e.gid) {
+                return `<button onclick="openGroupRoster('${esc(String(e.gid))}')" class="mt-1 w-full text-[10px] font-black text-white bg-slate-800 py-1.5 rounded-lg">افتح مجموعته${e.groups && e.groups[0] ? ' (' + esc(e.groups[0]) + ')' : ''}</button>
+                    <p class="text-[9.5px] text-amber-700 mt-1 leading-4">مسجل كعضو في المجموعة دي من غير ملف طالب — عشان كده مش بيظهر في قايمة الطلاب.</p>`;
+            }
+            return '';
+        }
+
         // تنبيه حي لأسماء بتتكتب في «إضافة أسماء جديدة» جوه المجموعة
         function grDupCheck() {
             const box = document.getElementById('gr-dup');
@@ -8818,9 +8839,15 @@
                 if (r.t === 'in') return `<p class="text-[11px] font-bold text-slate-500">• ${esc(r.n)}: موجود في المجموعة دي أصلاً.</p>`;
                 if (r.t === 'dup') {
                     const other = (r.e0.groups || []).filter(x => x !== g.name);
-                    return `<p class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 leading-5">${esc(r.n)}: الاسم ده مسجل عندك بالفعل${other.length ? ' في ' + esc(other.join('، ')) : ''} — ده مش تكرار، هيتضاف للمجموعة دي كمان.</p>`;
+                    return `<div class="bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+                        <p class="text-[11px] font-bold text-amber-800 leading-5">${esc(r.n)}: الاسم ده مسجل عندك بالفعل${other.length ? ' في ' + esc(other.join('، ')) : ''} — ده مش تكرار، هيتضاف للمجموعة دي كمان.</p>
+                        ${dupWhereHTML(r.e0)}
+                    </div>`;
                 }
-                return `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 leading-5">فيه اسم قريب جدًا: ${esc(r.e0.name)} — متأكد إنه مش هو؟</p>`;
+                return `<div class="bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+                    <p class="text-[11px] font-bold text-amber-700 leading-5">فيه اسم قريب جدًا: ${esc(r.e0.name)} — متأكد إنه مش هو؟</p>
+                    ${dupWhereHTML(r.e0)}
+                </div>`;
             }).join('');
         }
 
@@ -11076,7 +11103,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-178"></script>
-    <script src="qbank.js?v=20261222v2-178"></script>
+    <script src="v2boot.js?v=20261222v2-180"></script>
+    <script src="qbank.js?v=20261222v2-180"></script>
 </body>
 </html>
