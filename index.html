@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-172 -->
+    <!-- build-stamp: 20261222v2-175 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-172"></script>
+    <script src="v2core.js?v=20261222v2-175"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -933,6 +933,7 @@
             const bits = [];
             if (a.saved) bits.push('حضور ' + a.pr + '/' + a.saved);
             if (a.loose) bits.push('+' + a.loose + ' صف مش متطابق');
+            if (a.rest) bits.push(a.rest + ' من غير تسجيل');
             if (nT || nV) bits.push('درجات ' + nT + 'ت · ' + nV + 'و');
             if (s && s.exam) bits.push('★ ' + ghubExamName(s));
             if (s && s.note) bits.push('ملاحظة');
@@ -1265,20 +1266,23 @@
             GH.attFilter = null;      // فلتر الحضور بيبدأ من غير تصفية مع كل حصة
             const rows = grpAttRows(g, d);
             (g.students || []).forEach(st => {
-                const m = rows.find(a => (a.studentId != null && st.sid != null && String(a.studentId) === String(st.sid)) || nameKey(a.studentName) === nameKey(st.name));
-                GHA.att[st.id] = m ? m.status : 'حاضر';
+                // الحصة الجديدة بتفتح من غير أي حالة: الطالب مابيبقاش حاضر غير لما يتعلم بنفسه
+                const m = rows.find(a => attRowMatches(a, st));
+                GHA.att[st.id] = m ? m.status : '';
             });
         }
         function ghubChips(eid) {
-            const cur = GHA.att[eid] || 'حاضر';
+            const cur = GHA.att[eid] || '';
             const one = (v, on) => `<button onclick="ghubSetAtt('${eid}','${v}')" class="h-9 rounded-xl text-[11px] font-black border ${cur === v ? on : 'bg-white text-slate-500 border-slate-200'}">${v}</button>`;
             return one('حاضر', 'bg-emerald-600 text-white border-emerald-600')
                 + one('متأخر', 'bg-amber-500 text-white border-amber-500')
                 + one('غائب', 'bg-rose-600 text-white border-rose-600');
         }
         function ghubSetAtt(eid, v) {
-            const changed = GHA.att[eid] !== v;
-            GHA.att[eid] = v;
+            // دوسة على الحالة المختارة تاني بتشيلها (يرجع «من غير تسجيل»)
+            const next = (GHA.att[eid] === v) ? '' : v;
+            const changed = GHA.att[eid] !== next;
+            GHA.att[eid] = next;
             if (changed) GHA.dirty = true;
             const dw = document.getElementById('gha-dirty');
             if (dw) dw.innerHTML = ghubDirtyHTML();
@@ -1713,12 +1717,24 @@
             const all = DB.get('attendance');
             const old = all.find(mine);
             const keep = all.filter(a => !mine(a));
+            const status = GHA.att[st.id] || '';
+            // من غير حالة: بنشيل صف الطالب ده على اليوم — مفيش تسجيل يعني مفيش حاضر
+            if (!status) {
+                DB.set('attendance', keep);
+                const left = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
+                attPerKeySet(g.id, d, left);
+                attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: left, ok: true, how: 'مسح تسجيل: ' + st.name });
+                try { dropAttIndex(); } catch (e) { }
+                AUTOSAVE.state[eid] = { s: 'saved', at: Date.now() };
+                ghubAttMark(eid); ghubAfterSave();
+                return;
+            }
             keep.push({
                 id: old ? old.id : attNewId(),
                 studentName: st.name,
                 studentId: stu ? stu.id : null,
                 subject: (g.subject || '').trim(),
-                status: GHA.att[st.id] || 'حاضر',
+                status: status,
                 date: d,
                 groupId: g.id,
                 groupName: g.name,
@@ -1767,9 +1783,19 @@
             openStudent(sid);
         }
         function ghubAttCounts() {
+            const g = groupById(GH.gid);
+            const stus = (g && g.students) || [];
             const v = Object.keys(GHA.att).map(k => GHA.att[k]);
             const n = (x) => v.filter(y => y === x).length;
-            return { h: n('حاضر'), l: n('متأخر'), a: n('غائب') };
+            const unset = stus.filter(st => !GHA.att[st.id]).length;
+            return { h: n('حاضر'), l: n('متأخر'), a: n('غائب'), u: unset, total: stus.length };
+        }
+        // «الكل حاضر»: بيعلم الكل، ودوسة تانية بتشيل التعليم كله
+        function ghubAttAllToggleLabel() {
+            const g = groupById(GH.gid);
+            const stus = (g && g.students) || [];
+            const allOn = stus.length > 0 && stus.every(st => GHA.att[st.id] === 'حاضر');
+            return allOn ? 'إلغاء الكل حاضر' : 'الكل حاضر';
         }
         // صناديق حاضر/متأخر/غائب: عدّاد لكل حالة، ودوسة على الصندوق تعرض أصحاب الحالة دي بس
         // (دوسة تانية على نفس الصندوق ترجّع الكل). الأعداد نفسها أعداد الكل مش أعداد الفلتر.
@@ -1787,6 +1813,7 @@
                 ${box('متأخر', 'متأخر', 'bg-amber-50', 'text-amber-700', 'bg-amber-500 border-amber-500')}
                 ${box('غائب', 'غائب', 'bg-rose-50', 'text-rose-700', 'bg-rose-600 border-rose-600')}
             </div>
+            ${c.u ? `<p class="text-[10px] font-black text-slate-500 mt-1 text-center">${c.u} من ${c.total} من غير تسجيل</p>` : ''}
             <p class="text-[9.5px] text-slate-400 mt-1 text-center">دوس على أي حالة تعرض أصحابها بس · دوسة تانية ترجّع الكل</p>`;
         }
         function ghubAttFilter(v) {
@@ -1809,7 +1836,7 @@
         // صفوف الحضور: الرقم بيفضل رقم الطالب في المجموعة حتى لو الفلتر شغال
         function ghubAttListHTML(g, stus) {
             const f = GH.attFilter;
-            const rows = stus.map((st, i) => ({ st: st, n: i + 1 })).filter(x => !f || (GHA.att[x.st.id] || 'حاضر') === f);
+            const rows = stus.map((st, i) => ({ st: st, n: i + 1 })).filter(x => !f || (GHA.att[x.st.id] || '') === f);
             if (!rows.length) return `<p class="text-[11px] text-slate-400 text-center py-4">${f ? 'مفيش حد في الحالة دي' : 'مفيش طلاب'}</p>`;
             return rows.map(x => {
                 const st = x.st;
@@ -1826,7 +1853,10 @@
         }
         function ghubAttAll(v) {
             const g = groupById(GH.gid); if (!g) return;
-            (g.students || []).forEach(st => { GHA.att[st.id] = v; });
+            const stus = g.students || [];
+            // لو الكل متعلم خلاص: الدوسة التانية بتشيل التعليم كله
+            const allOn = stus.length > 0 && stus.every(st => GHA.att[st.id] === v);
+            stus.forEach(st => { GHA.att[st.id] = allOn ? '' : v; });
             GHA.dirty = true;
             renderContent();
             ghubAttSave();   // «الكل حاضر» بيتحفظ على طول كمان
@@ -1844,13 +1874,15 @@
             });
             let n = 0;
             (g.students || []).forEach(st => {
+                const status = GHA.att[st.id] || '';
+                if (!status) return;        // من غير حالة = مفيش تسجيل للطالب ده
                 const stu = st.sid != null ? studentById(st.sid) : resolveStudent(st.name);
                 out.push({
                     id: attNewId(),
                     studentName: st.name,
                     studentId: stu ? stu.id : null,
                     subject: (g.subject || '').trim(),
-                    status: GHA.att[st.id] || 'حاضر',
+                    status: status,
                     date: d,
                     groupId: g.id,
                     groupName: g.name,
@@ -1859,14 +1891,14 @@
                 n++;
             });
             DB.set('attendance', out);
-            ensureSessFor(g.id, d);
+            if (n) ensureSessFor(g.id, d);
             const wrote = DB.get('attendance').filter(a => String(a.groupId) === String(g.id) && String(a.date) === d).length;
             attDiagSave(wrote);
             attPerKeySet(g.id, d, wrote);
             attLogPush({ at: Date.now(), gid: g.id, gname: g.name, date: d, rows: wrote, ok: wrote > 0, how: 'زرار الحفظ' });
             GHA.dirty = false;
             try { dropAttIndex(); } catch (e) { }
-            showToast(wrote ? ('✓ اتحفظ ' + wrote + ' طالب · ' + attClock(Date.now())) : 'مفيش صفوف اتكتبت — حاول تاني', wrote ? 'success' : 'error');
+            showToast(n ? ('✓ اتحفظ ' + n + ' طالب · ' + attClock(Date.now())) : 'مفيش حد متعلم — مفيش تسجيل اتحفظ', n ? 'success' : 'error');
             renderContent();
         }
         // آخر حفظ ظاهر على الشاشة نفسها (مش توست بيطير)
@@ -1979,6 +2011,22 @@
         // حذف حضور الحصة: صفوف الحضور بس — الحصة ودرجاتها بيفضلوا زي ما هم
         function ghubAttRowsCount(gid, d) {
             return DB.get('attendance').filter(a => String(a.groupId) === String(gid) && String(a.date) === String(d)).length;
+        }
+        // ===== بوابة الحضور: مفيش درجات على حصة من غير حضور محفوظ =====
+        // الحضور المحفوظ = صف واحد على الأقل بنفس المجموعة ونفس التاريخ (حتى لو كلهم غائبين).
+        function attGateOpen(gid, d) { return ghubAttRowsCount(gid, d) > 0; }
+        function attGateHTML(g, d) {
+            return `<div class="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm">
+                <div class="bg-amber-50 border border-amber-200 rounded-xl px-3 py-3">
+                    <p class="text-[12px] font-black text-amber-900">سجّل حضور الحصة الأول</p>
+                    <p class="text-[10.5px] text-amber-800 mt-1 leading-5">درجات ${esc(g.name)} على ${esc(fmtDate(d))} بتتفتح بعد ما الحضور يتحفظ. سجّل حاضر/متأخر/غائب أو دوس «حفظ الحضور».</p>
+                </div>
+                <button onclick="ghubGoAtt('${esc(String(g.id))}','${esc(String(d))}')" class="w-full mt-2 bg-indigo-600 text-white py-3 rounded-xl text-xs font-black">افتح حضور نفس الحصة</button>
+            </div>`;
+        }
+        function ghubGoAtt(gid, d) {
+            GH.gid = String(gid); GH.tab = 'att'; GH.date = String(d); GH.sess = null;
+            renderContent(); window.scrollTo(0, 0);
         }
         // المسافة تحت القايمة بتتظبط على ارتفاع الشريط الفعلي + التاب بار، عشان آخر صف يطلع فوقه
         function ghaFitSpacer() {
@@ -2253,6 +2301,7 @@
             return { g: g2, s: sessFindSession(g2, d) };
         }
         function ghubGradesSave() {
+            if (!attGateOpen(GH.gid, ghubDate())) { showToast('سجّل حضور الحصة الأول', 'error'); return; }
             const r = ghubEnsureSession();
             if (!r) return;
             let n = 0;
@@ -2317,6 +2366,7 @@
         }
         // الدرجات الجماعي: نفس شاشة «الدرجة النهائية جماعي» الموجودة
         function ghubBulkGrades() {
+            if (!attGateOpen(GH.gid, ghubDate())) { showToast('سجّل حضور الحصة الأول', 'error'); return; }
             const r = ghubEnsureSession();
             if (!r) return;
             GS.gid = r.g.id; GS.sid = r.s.id; GS.col = 't';
@@ -2384,6 +2434,7 @@
             else GHE.m[eid] = nv;
         }
         function ghubExamSave() {
+            if (!attGateOpen(GH.gid, ghubDate())) { showToast('سجّل حضور الحصة الأول', 'error'); return; }
             const g = groupById(GH.gid);
             const s = (g.sessions || []).find(x => String(x.id) === String(GH.exam));
             if (!g || !s) return;
@@ -2449,7 +2500,7 @@
                 panel = `<div class="bg-white border border-slate-100 rounded-2xl p-3 shadow-sm">
                     <div class="flex items-center justify-between mb-2">
                         <p class="text-[11px] font-black text-slate-500">${esc(fmtDate(d))}</p>
-                        <button onclick="ghubAttAll('حاضر')" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl">الكل حاضر</button>
+                        <button onclick="ghubAttAll('حاضر')" class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1.5 rounded-xl">${ghubAttAllToggleLabel()}</button>
                     </div>
                     <div class="grid grid-cols-2 gap-1.5 mb-2">
                         <button onclick="ghubMovePick()" class="text-[11px] font-black text-violet-700 bg-violet-50 border border-violet-100 rounded-xl py-2"><i class="fa-solid fa-arrow-left text-[9px] ml-1"></i>نقل إلى مجموعة</button>
@@ -2458,8 +2509,8 @@
                     <div id="gha-counts">${ghubAttCountsHTML()}</div>
                     <div id="gha-list" class="space-y-1.5 mt-2">${ghubAttListHTML(g, stus)}</div>
                     <div id="gha-dirty">${ghubDirtyHTML()}</div>
-                    <div id="gha-spacer" style="height:150px"></div>
-                    <div id="gha-actions" class="fixed left-1/2 -translate-x-1/2 w-full max-w-md px-3 z-30" style="bottom:calc(66px + env(safe-area-inset-bottom))">
+                    <div id="gha-spacer" style="height:12px"></div>
+                    <div id="gha-actions" class="sticky z-30 mt-2" style="bottom:calc(66px + env(safe-area-inset-bottom))">
                         <div class="bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.14)] p-1.5">
                             <div id="gha-lastsave">${ghubLastSaveHTML()}</div>
                             <div class="grid grid-cols-2 gap-1.5 mt-1">
@@ -2491,6 +2542,9 @@
                     <p class="text-[10px] text-slate-400 mt-2">الملاحظة بتتحفظ على حصة اليوم ده لوحدها.</p>
                 </div>`;
             } else if (GH.tab === 'grades') {
+                if (!attGateOpen(g.id, d)) {
+                    panel = attGateHTML(g, d);
+                } else {
                 ghubGradesInit(g, d);
                 const s0 = sessFindSession(g, d);
                 const maxT = sessMax(g, s0, 't'), maxH = sessMax(g, s0, 'h');
@@ -2570,6 +2624,7 @@
                     <div class="space-y-1.5">${exList}</div>
                     ${examPanel}
                 </div>`;
+                }
             } else if (GH.tab === 'month') {
                 if (GH.sess) {
                     panel = ghubSessDetail(g, GH.sess, stus);
@@ -4354,6 +4409,16 @@
                 renderContent();
                 showToast('مفيش صف جاهز للحفظ — السبب على الشاشة', 'error');
                 return;
+            }
+            if (kind === 'grades') {
+                const noAtt = todo.filter(x => !attGateOpen(x.g.id, x.r.date));
+                if (noAtt.length) {
+                    const dates = [...new Set(noAtt.map(x => String(x.r.date)))];
+                    IMP.err = 'مفيش حضور محفوظ على ' + noAtt.length + ' صف (' + dates.slice(0, 4).map(d => fmtDate(d)).join(' · ') + (dates.length > 4 ? ' …' : '') + '). سجّل الحضور الأول وبعدين استورد الدرجات — مفيش أي حاجة اتحفظت.';
+                    renderContent();
+                    showToast('الاستيراد مرفوض — الحضور مش متسجل', 'error');
+                    return;
+                }
             }
             ensureBackup();
             let saved = 0;
@@ -10770,7 +10835,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-172"></script>
-    <script src="qbank.js?v=20261222v2-172"></script>
+    <script src="v2boot.js?v=20261222v2-175"></script>
+    <script src="qbank.js?v=20261222v2-175"></script>
 </body>
 </html>
