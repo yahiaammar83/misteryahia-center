@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-183 -->
+    <!-- build-stamp: 20261222v2-187 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-183"></script>
+    <script src="v2core.js?v=20261222v2-187"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -3003,21 +3003,147 @@
             `;
         }
 
+        // ===== بحث إدارة الطلاب: تنضيف + جزئي + أي ترتيب كلمات + تقريبي «هل تقصد» =====
+        const STUQ = { sug: [] };
+        // أقل مسافة تحرير بين اللي اتكتب والاسم: على الاسم كله، أو على شريحة بنفس عدد الكلمات،
+        // أو كلمة بكلمة (عشان «علي محمد» تلاقي «محمد علي»)
+        function stuFuzzyDist(q, name) {
+            const n = String(name || '');
+            if (!q || !n) return 99;
+            if (n.includes(q)) return 0;
+            const qt = q.split(' ').filter(Boolean);
+            const nt = n.split(' ').filter(Boolean);
+            let best = nameDist(q, n);
+            for (let i = 0; i + qt.length <= nt.length; i++) {
+                best = Math.min(best, nameDist(qt.join(' '), nt.slice(i, i + qt.length).join(' ')));
+                if (best === 0) return 0;
+            }
+            if (qt.length === nt.length && qt.length > 1) {
+                const used = new Set();
+                let sum = 0;
+                qt.forEach(t => {
+                    let bd = 99, bi = -1;
+                    nt.forEach((w, i) => { if (used.has(i)) return; const d = nameDist(t, w); if (d < bd) { bd = d; bi = i; } });
+                    if (bi >= 0) { used.add(bi); sum += bd; }
+                });
+                best = Math.min(best, sum);
+            }
+            return best;
+        }
+        // أعضاء المجموعات اللي ليهم عضو بس من غير ملف طالب — بحث إدارة الطلاب بيدور فيهم كمان
+        const STUM = { list: [] };
+        function stuMemberScan() {
+            const out = [];
+            const seen = new Map();
+            gGroups().forEach(g => {
+                (g.students || []).forEach(st => {
+                    if (st.sid != null) return;
+                    const k = nameNormKey(st.name);
+                    if (!k) return;
+                    if (!seen.has(k)) { const r = { name: st.name, groups: [], mid: st.id, gid: g.id }; seen.set(k, r); out.push(r); }
+                    const r = seen.get(k);
+                    if (r.groups.indexOf(g.name) === -1) r.groups.push(g.name);
+                });
+            });
+            return out;
+        }
+        function stuMakeFileIdx(i) {
+            const m = (STUM.list || [])[i];
+            if (!m) return;
+            openAddStudentModal({ name: m.name, gid: m.gid, mid: m.mid });
+        }
+        function stuMemberRowHTML(m, i) {
+            return `<div class="bg-white border border-dashed border-violet-300 p-4 rounded-2xl shadow-sm">
+                <h4 class="font-bold text-slate-800 text-sm">${esc(m.name)}</h4>
+                <p class="text-[11px] font-bold text-violet-700 mt-1 leading-5">عضو في مجموعة من غير ملف طالب · موجود في: ${esc((m.groups || []).join('، '))}</p>
+                <button onclick="stuMakeFileIdx(${i})" class="w-full mt-2 bg-violet-600 text-white py-2.5 rounded-xl text-[11.5px] font-black">اعملها ملف طالب</button>
+            </div>`;
+        }
+        function stuSearchFillIdx(i) {
+            const n = STUQ.sug[i];
+            if (!n) return;
+            const inp = document.getElementById('student-search');
+            if (inp) inp.value = n;
+            filterStudents(n);
+        }
+        function stuEmptyHTML() {
+            const arch = archivedStudents().length;
+            return `<div class="text-center py-6">
+                <p class="text-xs font-bold text-slate-500">مفيش طالب بالاسم ده</p>
+                <p class="text-[10.5px] text-slate-400 mt-1 leading-5">ممكن يكون في الأرشيف أو محذوف على السيرفر — دوّر هناك.</p>
+                <div class="flex gap-1.5 mt-2.5">
+                    ${AR.show
+                        ? `<button onclick="arToggle()" class="flex-1 bg-white border border-slate-200 text-slate-700 py-2.5 rounded-xl text-[11px] font-black">رجوع لقايمة الطلاب</button>`
+                        : `<button onclick="arToggle()" class="flex-1 bg-white border border-slate-200 text-slate-700 py-2.5 rounded-xl text-[11px] font-black">الأرشيف (${arch})</button>`}
+                    <button onclick="stuDeletedOpen()" class="flex-1 bg-white border border-rose-200 text-rose-700 py-2.5 rounded-xl text-[11px] font-black">المحذوفين على السيرفر</button>
+                </div>
+            </div>`;
+        }
         function filterStudents(query) {
             GR.q = String(query || '');
             const q = nameNormKey(query);
             const raw = String(query || '').toLowerCase();
-            // البحث بيدور في كل الطلاب مش في فلتر المجموعة المفتوح بس — عشان مفيش طالب يختفي
-            const rows = AR.show
-                ? archivedStudents().map(s => ({ s }))
-                : (q ? DB.get('students').map(s => ({ s })) : studentsForFilter());
-            // البحث بنفس تنضيف الأسماء اللي بيتحسب بيه «مسجل بالفعل» — عشان لو الاسم فيه تشكيل
-            // أو همزة مختلفة يطلع في البحث زي ما بيطلع في التنبيه
-            const filtered = rows.filter(r => !q || nameNormKey(rowName(r) || '').includes(q) || String(rowSubject(r) || '').toLowerCase().includes(raw));
             const container = document.getElementById('students-list');
             if (!container) return;
-            const streaks = absStreakMap();     // محفوظة من آخر رسم للشاشة، مش بتتحسب مع كل حرف
-            container.innerHTML = filtered.map(r => rowHTML(r, streaks)).join('') || '<p class="text-center text-slate-400 text-xs py-8">لا توجد نتائج مطابقة</p>';
+            const streaks = absStreakMap();
+            // مفيش بحث: الفلتر (كل الطلاب / مجموعة) هو اللي يحدد. فيه بحث: بيدور في كل الطلاب
+            // (بما فيهم المؤرشفين) والفلاتر مابتخفيش حاجة.
+            const rows = q
+                ? DB.get('students').map(s => ({ s }))
+                : (AR.show ? archivedStudents().map(s => ({ s })) : studentsForFilter());
+            if (!q) {
+                container.innerHTML = rows.map(r => rowHTML(r, streaks)).join('') || '<p class="text-center text-slate-400 text-xs py-8">لا توجد نتائج مطابقة</p>';
+                return;
+            }
+            const toks = q.split(' ').filter(Boolean);
+            const exact = [], fuzzy = [];
+            rows.forEach(r => {
+                const nm = nameNormKey(rowName(r) || '');
+                const sub = String(rowSubject(r) || '').toLowerCase();
+                const flat = nm.replace(/\s+/g, '');
+                if (toks.every(t => nm.includes(t) || flat.includes(t.replace(/\s+/g, ''))) || sub.includes(raw)) { exact.push(r); return; }
+                const d = stuFuzzyDist(q, nm);
+                if (d <= 2) fuzzy.push({ r: r, d: d });
+            });
+            // أعضاء المجموعات من غير ملف: بيظهروا في البحث، ومش بيتكرروا لو ليهم ملف
+            const fileKeys = new Set(rows.map(r => nameNormKey(rowName(r) || '')));
+            const memAll = stuMemberScan();
+            const memHit = [], memFuzzy = [];
+            memAll.forEach(m => {
+                const nm = nameNormKey(m.name);
+                if (fileKeys.has(nm)) return;
+                const flat = nm.replace(/\s+/g, '');
+                if (toks.every(t => nm.includes(t) || flat.includes(t.replace(/\s+/g, '')))) { memHit.push(m); return; }
+                const d = stuFuzzyDist(q, nm);
+                if (d <= 2) memFuzzy.push({ m: m, d: d });
+            });
+            const archNote = (list) => list.some(r => r.s && r.s.archived)
+                ? '<p class="text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5 mb-2">فيه نتائج من الأرشيف</p>' : '';
+            const memBlock = (list) => list.length
+                ? `<p class="text-[10px] font-black text-violet-700 bg-violet-50 border border-violet-200 rounded-xl px-2.5 py-1.5 my-2">${list.length} عضو في مجموعات من غير ملف طالب</p>` + list.map((m, i) => stuMemberRowHTML(m, i)).join('')
+                : '';
+            STUM.list = memHit.concat(memFuzzy.map(x => x.m));
+            if (exact.length || memHit.length) {
+                container.innerHTML = archNote(exact) + exact.map(r => rowHTML(r, streaks)).join('') + memBlock(memHit);
+                return;
+            }
+            if (fuzzy.length || memFuzzy.length) {
+                const all = fuzzy.map(x => ({ name: String(rowName(x.r) || ''), d: x.d, r: x.r }))
+                    .concat(memFuzzy.map(x => ({ name: String(x.m.name || ''), d: x.d, m: x.m })));
+                all.sort((a, b) => a.d - b.d);
+                const top = all.slice(0, 8);
+                STUQ.sug = top.map(x => x.name);
+                container.innerHTML = `<div class="bg-amber-50 border border-amber-200 rounded-2xl px-3 py-2 mb-2">
+                        <p class="text-[11px] font-black text-amber-900">مفيش مطابقة بالحرف — هل تقصد:</p>
+                        <div class="flex flex-wrap gap-1.5 mt-1.5">${STUQ.sug.map((n, i) => `<button onclick="stuSearchFillIdx(${i})" class="bg-white border border-amber-300 text-amber-900 rounded-xl px-2.5 py-1.5 text-[11px] font-bold">${esc(n)}</button>`).join('')}</div>
+                    </div>`
+                    + top.filter(x => x.r).map(x => rowHTML(x.r, streaks)).join('')
+                    + (top.filter(x => x.m).length ? top.filter(x => x.m).map((x, i) => stuMemberRowHTML(x.m, i)).join('') : '');
+                return;
+            }
+            STUQ.sug = [];
+            STUM.list = [];
+            container.innerHTML = stuEmptyHTML();
         }
 
         // ADD: لما نفتح إضافة طالب من عضو مجموعة لسه مش مسجل، بنجهّز اسمه والمجموعة.
@@ -3045,12 +3171,7 @@
                         <label class="block text-xs font-bold text-slate-600 mb-1">المرحلة الدراسية</label>
                         <select id="s-grade" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs outline-none focus:border-indigo-500">
                             <option value="" disabled selected>اختر الصف</option>
-                            <option>الصف الأول</option>
-                            <option>الصف الثاني</option>
-                            <option>الصف الثالث</option>
-                            <option>الصف الرابع</option>
-                            <option>الصف الخامس</option>
-                            <option>الصف السادس</option>
+                            ${GRADE_LIST.map(x => `<option>${x}</option>`).join('')}
                         </select>
                     </div>
                     <div>
@@ -3129,6 +3250,8 @@
             const inp = document.getElementById('s-name');
             if (!box || !inp) return;
             const v = inp.value;
+            // جاي من «اعملها ملف طالب»؟ الاسم ده هو نفسه العضو — مفيش داعي لتحذير «موجود بالفعل»
+            if (ADD && ADD.mid != null && ADD.name && nameNormKey(ADD.name) === nameNormKey(v)) { box.innerHTML = ''; return; }
             if (DUP.ack && DUP.ack === nameNormKey(v)) { box.innerHTML = ''; return; }
             DUP.ack = '';
             const r = dupScan(v);
@@ -3159,7 +3282,10 @@
         // Asks «متأكد؟» in a small modal before removing a student or a teacher.
         // ---- Student page: one screen with everything about a student ----
         const STU = { open: null, edit: false };
-        const GRADE_OPTS = ['الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس', 'الصف السادس'];
+        // مصدر واحد لقايمة المراحل: «تأسيس» الأول، وبعدها الأول → السادس.
+        // أي قايمة مراحل في التطبيق بتقرا من هنا، فمفيش قايمة تزيد أو تنقص عن التانية.
+        const GRADE_LIST = ['تأسيس', 'الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس', 'الصف السادس'];
+        const GRADE_OPTS = GRADE_LIST;
 
         // ===== أرشيف الطلاب =====
         // الطالب اللي غيابه كتير بيتأرشف: بيخرج من سجلات الحضور والدفع ومن مجموعاته،
@@ -3644,7 +3770,7 @@
                 <div class="flex justify-between items-center"><p class="text-xs font-black text-slate-700">تعديل البيانات</p><button onclick="stuToggleEdit()" class="text-[10px] font-bold text-slate-400">إلغاء</button></div>
                 <div><label class="${lblCls}">اسم الطالب</label><input id="stu-name" value="${esc(stu.name || '')}" class="${inputCls}"></div>
                 <div class="grid grid-cols-2 gap-2">
-                    <div><label class="${lblCls}">الصف</label><select id="stu-grade" class="${inputCls}">${GRADE_OPTS.map(x => `<option${x === stu.grade ? ' selected' : ''}>${x}</option>`).join('')}</select></div>
+                    <div><label class="${lblCls}">الصف</label><select id="stu-grade" class="${inputCls}"><option value="" disabled ${stu.grade ? '' : 'selected'}>اختر الصف</option>${GRADE_OPTS.map(x => `<option${x === stu.grade ? ' selected' : ''}>${x}</option>`).join('')}${stu.grade && GRADE_OPTS.indexOf(stu.grade) === -1 ? `<option selected>${esc(String(stu.grade))}</option>` : ''}</select></div>
                     <div><label class="${lblCls}">المادة</label><input id="stu-subject" list="subject-options" value="${esc(stu.subject || '')}" class="${inputCls}"></div>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
@@ -6861,7 +6987,7 @@
         function teacherNameById(id) { const t = DB.get('teachers').find(x => String(x.id) === String(id)); return t ? t.name : ''; }
 
         const GROUP_DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
-        const GRADES = ['الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس', 'الصف السادس'];
+        const GRADES = GRADE_LIST;
 
         function fmtTime(t) {
             if (!t) return '';
@@ -8783,7 +8909,7 @@
             const name = document.getElementById('ng-name').value.trim();
             if (!name) return;
             const grade = document.getElementById('ng-grade').value;
-            if (!grade) { showToast('اختر الصف الأول', 'error'); return; }
+            if (!grade) { showToast('اختر الصف', 'error'); return; }
             const days = [...document.querySelectorAll('.day-chip')].filter(c => c.dataset.on === '1').map(c => c.dataset.day);
             const start = document.getElementById('ng-start').value;
             const end = document.getElementById('ng-end').value;
@@ -8830,8 +8956,7 @@
             const g = groupById(id);
             if (!g) return;
             GS.gid = g.id;
-            const have = new Set(g.students.map(s => nameKey(s.name)));
-            const addable = DB.get('students').filter(s => !have.has(nameKey(s.name)));
+            const addRows = grAddRows(g);
             openModal(`${modalHead('طلاب ' + esc(g.name))}
                 <p class="text-[11px] text-slate-400 mb-1">${esc(g.grade || 'بدون صف')} · ${esc(spWhenText(g))}</p>
                 <p class="text-[11px] text-slate-400 mb-3">${g.students.length} طالب · ${g.sessions.length} حصة${g.subject ? ' · ' + esc(g.subject) : ''}${g.teacherId && teacherNameById(g.teacherId) ? ' · ' + esc(teacherNameById(g.teacherId)) : ''}</p>
@@ -8841,20 +8966,21 @@
                         <button onclick="grpRemove('${st.id}')" class="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 text-xs"><i class="fa-solid fa-trash"></i></button>
                     </div>`).join('') || '<p class="text-xs text-slate-400 text-center">لا يوجد طلاب</p>'}
                 </div>
-                ${addable.length ? `<label class="${lblCls}">إضافة من الطلاب المسجلين</label>
+                ${addRows.length ? `<label class="${lblCls}">إضافة من الطلاب المسجلين</label>
                 <div class="relative mb-2">
                     <input id="gr-search" type="search" autocomplete="off" oninput="grFilterAddable(this.value)" placeholder="ابحث باسم الطالب" class="${inputCls}" style="padding-left:2.3rem">
                     <i class="fa-solid fa-magnifying-glass absolute text-slate-400 text-[11px]" style="left:.8rem;top:50%;transform:translateY(-50%)"></i>
                 </div>
                 <p id="gr-count" class="text-[10px] font-bold text-slate-400 mb-1"></p>
-                <div id="gr-addlist" data-total="${addable.length}" class="max-h-40 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100 mb-1">
-                    ${addable.map(s => {
-                        const other = groupsOfStudentName(s.name).filter(x => x !== g.name);
-                        return `<label class="gr-addrow flex items-start gap-2 px-3 py-2 text-xs font-bold text-slate-700" data-name="${esc(s.name)}"><input type="checkbox" class="gr-add" value="${esc(s.name)}" style="margin-top:3px"> <span class="flex-1"><span class="block">${esc(s.name)}</span>${other.length ? `<span class="block text-[10px] font-normal text-amber-700 mt-0.5">موجود في: ${esc(other.join('، '))} — ده مش تكرار، ممكن يكون في أكتر من مجموعة</span>` : ''}</span></label>`;
-                    }).join('')}
+                <div id="gr-addlist" data-total="${addRows.length}" class="max-h-40 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100 mb-1">
+                    ${addRows.map(r => `<label class="gr-addrow flex items-start gap-2 px-3 py-2 text-xs font-bold text-slate-700" data-name="${esc(r.name)}"><input type="checkbox" class="gr-add" value="${esc(r.name)}" style="margin-top:3px"> <span class="flex-1"><span class="block">${esc(r.name)}</span>${r.src === 'member' ? `<span class="block text-[10px] font-normal text-violet-700 mt-0.5">عضو في مجموعة من غير ملف طالب${r.groups.length ? ' · موجود في: ' + esc(r.groups.join('، ')) : ''}</span>` : (r.groups.length ? `<span class="block text-[10px] font-normal text-amber-700 mt-0.5">موجود في: ${esc(r.groups.join('، '))} — ده مش تكرار، ممكن يكون في أكتر من مجموعة</span>` : '')}${r.archived ? `<span class="block text-[10px] font-normal text-rose-700 mt-0.5">ملف الطالب مؤرشف</span>` : ''}</span></label>`).join('')}
                 </div>
-                <p id="gr-noresult" class="text-[11px] font-bold text-slate-400 text-center py-3 mb-2" style="display:none">مفيش نتائج</p>
-                <button onclick="grpAddPicked()" class="w-full mb-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">إضافة المحدد للمجموعة</button>` : ''}
+                <div id="gr-noresult" class="mb-2" style="display:none">
+                    <p class="text-[11px] font-bold text-slate-500 text-center py-2">مفيش نتائج</p>
+                    <p id="gr-nohint" class="text-[10px] text-slate-500 leading-4 text-center"></p>
+                    <button onclick="stuDeletedOpen('${esc(String(g.id))}')" class="w-full mt-1.5 bg-white border border-rose-200 text-rose-700 py-2 rounded-xl text-[10.5px] font-black">دور في الطلاب المحذوفين على السيرفر</button>
+                </div>
+                <button onclick="grpAddPicked()" class="w-full mb-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">إضافة المحدد للمجموعة</button>` : `<p class="text-[11px] text-slate-400 text-center py-2">مفيش حد متبقي تضيفه — كل الطلاب المسجلين وأعضاء المجموعات موجودين هنا.</p>`}
                 <form onsubmit="grpAddTyped(event)" class="space-y-2">
                     <label class="${lblCls}">أو أسماء جديدة (اسم في كل سطر)</label>
                     <textarea id="gr-names" rows="3" class="${inputCls}" oninput="grDupCheck()"></textarea>
@@ -8865,6 +8991,55 @@
                     <button onclick="goGroupAttendance('${g.id}')" class="py-2.5 rounded-xl bg-sky-50 border border-sky-100 text-sky-700 text-xs font-bold">الحضور</button>
                     <button onclick="goGroupGrades('${g.id}')" class="py-2.5 rounded-xl bg-violet-50 border border-violet-100 text-violet-700 text-xs font-bold">الدرجات</button>
                 </div>`);
+        }
+
+        // قايمة «إضافة من الطلاب المسجلين»: ملفات الطلاب + أعضاء المجموعات اللي من غير ملف.
+        // (قبل كده كانت بتقرا جدول الطلاب بس، فأي عضو مجموعة من غير ملف مكانش بيتلاقى في البحث)
+        function grAddRows(g) {
+            const have = new Set((g.students || []).map(s => nameKey(s.name)));
+            const files = DB.get('students').filter(s => !have.has(nameKey(s.name)));
+            const fileKeys = new Set(files.map(s => nameKey(s.name)));
+            const memberMap = new Map();
+            gGroups().forEach(x => {
+                if (String(x.id) === String(g.id)) return;
+                (x.students || []).forEach(st => {
+                    const k = nameKey(st.name);
+                    if (!k || have.has(k) || fileKeys.has(k)) return;
+                    if (!memberMap.has(k)) memberMap.set(k, { name: st.name, groups: [] });
+                    const m = memberMap.get(k);
+                    if (m.groups.indexOf(x.name) === -1) m.groups.push(x.name);
+                });
+            });
+            const rows = files.map(s => ({ name: s.name, src: 'file', archived: !!s.archived, groups: groupsOfStudentName(s.name).filter(z => z !== g.name) }));
+            memberMap.forEach(m => rows.push({ name: m.name, src: 'member', archived: false, groups: m.groups }));
+            rows.sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || arCmp(a.name, b.name));
+            return rows;
+        }
+        // ليه الاسم مش ظاهر: في المجموعة أصلاً / ملف مؤرشف / في مجموعة تانية / محذوف على السيرفر
+        function grNoResultHint(v, gid) {
+            const q = nameNormKey(v || '');
+            if (!q) return '';
+            const flat = q.replace(/\s+/g, '');
+            const hit = (name) => {
+                const n = nameNormKey(name);
+                return n.indexOf(q) !== -1 || n.replace(/\s+/g, '').indexOf(flat) !== -1;
+            };
+            const g = groupById(gid);
+            const out = [];
+            const inGroup = ((g && g.students) || []).filter(st => hit(st.name)).map(st => st.name);
+            if (inGroup.length) out.push('موجود في المجموعة دي أصلاً: ' + inGroup.slice(0, 3).join('، ') + ' — مش محتاج تضيفه.');
+            const arc = DB.get('students').filter(s => s.archived && hit(s.name)).map(s => s.name);
+            if (arc.length) out.push('فيه ملف طالب مؤرشف: ' + arc.slice(0, 3).join('، ') + ' — رجّعه من ملفه الأول.');
+            const inOther = [];
+            gGroups().forEach(x => {
+                if (String(x.id) === String(gid)) return;
+                (x.students || []).forEach(st => { if (hit(st.name)) inOther.push(st.name + ' (' + x.name + ')'); });
+            });
+            const inGroupKeys = new Set(inGroup.map(n => nameNormKey(n)));
+            const otherOnly = inOther.filter(x => !inGroupKeys.has(nameNormKey(String(x).replace(/\s*\(.*\)$/, ''))));
+            if (otherOnly.length) out.push('مسجل في: ' + otherOnly.slice(0, 3).join('، ') + '.');
+            if (!out.length) out.push('مفيش طالب بالاسم ده في ملفات الطلاب ولا في أعضاء المجموعات — لو كان محذوف من السيرفر دوّر تحت.');
+            return out.join(' ');
         }
 
         // بحث في «إضافة من الطلاب المسجلين»: بيفلتر القايمة كلها (مش المعروض بس) بنفس تنضيف الأسماء
@@ -8884,6 +9059,8 @@
             });
             const nores = document.getElementById('gr-noresult');
             if (nores) nores.style.display = (!shown && toks.length) ? '' : 'none';
+            const hint = document.getElementById('gr-nohint');
+            if (hint && !shown && toks.length) hint.textContent = grNoResultHint(v, GS.gid);
             const cnt = document.getElementById('gr-count');
             if (cnt) cnt.textContent = toks.length ? (shown + ' نتيجة من ' + rows.length) : '';
         }
@@ -10790,7 +10967,7 @@
         // =====================================================================
         // Bulk add: paste many names at once
         // =====================================================================
-        const gradeOptions = ['الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس', 'الصف السادس'];
+        const gradeOptions = GRADE_LIST;
         const nameKey = (t) => String(t == null ? '' : t).replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ـ/g, '').replace(/\s+/g, ' ').trim();
 
         // ===== تنبيه الاسم اللي موجود قبل كده =====
@@ -10927,7 +11104,7 @@
 
         function saveBulkStudents() {
             const grade = document.getElementById('bulk-grade').value;
-            if (!grade) { showToast('اختر الصف الأول', 'error'); return; }
+            if (!grade) { showToast('اختر الصف', 'error'); return; }
             const subject = document.getElementById('bulk-subject').value.trim();
             const phone = document.getElementById('bulk-phone').value.replace(/\s+/g, '');
             const { names } = bulkFreshNames();
@@ -11202,7 +11379,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-183"></script>
-    <script src="qbank.js?v=20261222v2-183"></script>
+    <script src="v2boot.js?v=20261222v2-187"></script>
+    <script src="qbank.js?v=20261222v2-187"></script>
 </body>
 </html>
