@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-192 -->
+    <!-- build-stamp: 20261222v2-193 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-192"></script>
+    <script src="v2core.js?v=20261222v2-193"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -10347,6 +10347,7 @@
                 ym: ym,
                 monthText: monthLabel(ym),
                 present: d.present, late: d.late, absent: d.absent, attN: attN, attPct: attPct,
+                absentDates: d.absentDates || [], lateDates: d.lateDates || [],
                 attTotal: cov.total, attDone: cov.done, attShort: attShort,
                 avgT: gr ? gr.avgT : null, scaleT: gr ? gr.scaleT : null,
                 avgV: gr ? gr.avgV : null, scaleV: gr ? gr.scaleV : null,
@@ -10372,7 +10373,7 @@
             return out;
         }
         function parCanvas(d) {
-            const W = 1080, H = 1350;
+            const W = 1080, H = 1500;
             const cv = document.createElement('canvas');
             cv.width = W; cv.height = H;
             const ctx = cv.getContext('2d');
@@ -10432,8 +10433,19 @@
             ctx.fillText(d.attPct == null ? '—' : d.attPct + '%', 60 + 130, y);
             ctx.fillStyle = '#e2e8f0'; ctx.fillRect(60, y + 16, W - 120, 18);
             if (d.attPct != null) { ctx.fillStyle = '#4338ca'; ctx.fillRect(60, y + 16, (W - 120) * Math.max(0, Math.min(100, d.attPct)) / 100, 18); }
+            // تواريخ الغياب والتأخير — ولي الأمر بيسأل «غاب امتى» مش «كام مرة»
+            y += 62;
+            const dLines = [];
+            if (d.absentDates && d.absentDates.length) dLines.push({ t: 'غاب في: ' + d.absentDates.join(' · '), c: '#e11d48' });
+            if (d.lateDates && d.lateDates.length) dLines.push({ t: 'اتأخر في: ' + d.lateDates.join(' · '), c: '#d97706' });
+            dLines.forEach(l => {
+                parFont(ctx, 25, 'bold'); ctx.fillStyle = l.c;
+                const ln = parLines(ctx, l.t, W - 120);
+                ln.slice(0, 2).forEach((x, i) => ctx.fillText(x, W - 60, y + i * 32));
+                y += Math.min(2, ln.length) * 32 + 8;
+            });
+            y += 30;
             // الدرجات
-            y += 90;
             const row = (label, val, scale) => {
                 ctx.fillStyle = '#f8fafc'; ctx.fillRect(60, y - 40, W - 120, 96);
                 ctx.fillStyle = '#334155'; parFont(ctx, 32, 'bold'); ctx.fillText(label, W - 90, y + 14);
@@ -10480,11 +10492,17 @@
             }
             // ملاحظة المعلم
             if (d.note) {
-                ctx.fillStyle = '#fffbeb'; ctx.fillRect(60, y - 30, W - 120, 150);
-                ctx.fillStyle = '#92400e'; parFont(ctx, 26, '900');
-                ctx.fillText('ملاحظة المعلم', W - 90, y + 6);
-                ctx.fillStyle = '#78350f'; parFont(ctx, 27, 'bold');
-                parLines(ctx, d.note, W - 200).slice(0, 3).forEach((ln, i) => ctx.fillText(ln, W - 90, y + 48 + i * 38));
+                // صندوق الملاحظة بياخد المساحة اللي فاضلة قبل الفوتر (ومايطلعش بره الكارت)
+                const room = Math.max(0, (H - 70) - (y - 30));
+                const bh2 = Math.min(150, room);
+                if (bh2 >= 70) {
+                    ctx.fillStyle = '#fffbeb'; ctx.fillRect(60, y - 30, W - 120, bh2);
+                    ctx.fillStyle = '#92400e'; parFont(ctx, 26, '900');
+                    ctx.fillText('ملاحظة المعلم', W - 90, y + 6);
+                    ctx.fillStyle = '#78350f'; parFont(ctx, 27, 'bold');
+                    const maxLn = Math.max(1, Math.floor((bh2 - 60) / 38));
+                    parLines(ctx, d.note, W - 200).slice(0, maxLn).forEach((ln, i) => ctx.fillText(ln, W - 90, y + 48 + i * 38));
+                }
             }
             // فوتر
             ctx.fillStyle = '#94a3b8'; parFont(ctx, 24, 'bold');
@@ -10509,10 +10527,53 @@
             PAR.note = st && st.parNote ? String(st.parNote) : '';
             const d = parData(PAR.sid, PAR.ym);
             if (!d) { showToast('الطالب مش موجود', 'error'); return; }
+            PAR.src = (window.V2 && V2.readRows) ? { src: 'pending', at: 0, err: '' } : { src: 'device', at: 0, err: 'مفيش قراءة من السيرفر' };
+            parDraw(d, false);
+            parLoadServer();
+        }
+        // سطر مصدر الأرقام على شاشة ولي الأمر: من السيرفر (أخضر) أو من الجهاز معلَّم (كهرماني)
+        function parFreshLine() {
+            const el = document.getElementById('par-fresh');
+            if (!el) return;
+            const s = PAR.src || {};
+            if (s.src === 'server') {
+                el.className = 'text-[10px] font-bold text-emerald-700 text-center';
+                el.textContent = 'الأرقام دي من السيرفر · اتقرأت ' + attClock(s.at);
+            } else if (s.src === 'pending') {
+                el.className = 'text-[10px] font-bold text-slate-500 text-center';
+                el.textContent = 'بقرأ من السيرفر…';
+            } else {
+                el.className = 'text-[10px] font-bold text-amber-700 text-center';
+                el.textContent = 'الأرقام دي من الجهاز — مش من السيرفر' + (s.err ? ' (' + s.err + ')' : '');
+            }
+        }
+        // نفس قاعدة التقرير الشهري: السيرفر الأول، والجهاز بديل معلَّم
+        async function parLoadServer() {
+            const sid = PAR.sid, ym = PAR.ym;
+            const st = parStudentOf(sid);
+            if (!st) return;
+            if (window.V2 && V2.readRows) { PAR.src = { src: 'pending', at: 0, err: '' }; parFreshLine(); }
+            const srv = await mrServerAtt(st, ym, true);
+            if (String(PAR.sid) !== String(sid) || !document.getElementById('par-img')) return;
+            PAR.src = (srv && srv.ok) ? { src: 'server', at: srv.at, err: '' } : { src: 'device', at: 0, err: (srv && srv.err) || 'القراءة فشلت' };
+            const phEl = document.getElementById('par-phone'), ntEl = document.getElementById('par-note'), tgEl = document.getElementById('par-money-tgl');
+            const phone = phEl ? phEl.value : null, note = ntEl ? ntEl.value : null, money = tgEl ? tgEl.checked : null;
+            if (note != null) PAR.note = note;
+            const d = parData(PAR.sid, PAR.ym);
+            if (!d) return;
+            parDraw(d, true);
+            if (phone != null) { const e = document.getElementById('par-phone'); if (e) e.value = phone; }
+            if (note != null) { const e = document.getElementById('par-note'); if (e) e.value = note; }
+            if (money != null) { const e = document.getElementById('par-money-tgl'); if (e) e.checked = money; }
+            parPreview();
+            parFreshLine();
+        }
+        function parDraw(d, refresh) {
             const canMoney = !!d.money;
-            openModal(`${modalHead('تقرير ولي الأمر')}
+            const html = `${modalHead('تقرير ولي الأمر')}
                 <div class="space-y-2">
                     <img id="par-img" alt="تقرير ولي الأمر" class="w-full rounded-2xl border border-slate-200 bg-white">
+                    <div id="par-fresh" class="text-[10px] font-bold text-slate-500 text-center">بقرأ من السيرفر…</div>
                     <div class="grid grid-cols-2 gap-2">
                         <div><label class="${lblCls}">رقم ولي الأمر</label>
                             <input id="par-phone" type="tel" inputmode="tel" value="${esc(d.phone)}" placeholder="01xxxxxxxxx" class="${inputCls}"></div>
@@ -10530,11 +10591,14 @@
                     </div>` : ''}
                     <button onclick="parSend()" class="${d.attShort ? 'bg-slate-300' : 'bg-emerald-600'} w-full text-white py-3 rounded-xl text-xs font-black"><i class="fa-brands fa-whatsapp ml-1"></i>${d.attShort ? 'الإرسال موقوف — سجل الحضور' : 'ابعت لولي الأمر'}</button>
                     <div class="grid grid-cols-2 gap-2">
-                        <button onclick="parPrint()" class="bg-indigo-600 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-file-pdf text-[11px] ml-1"></i>حمّل PDF</button>
+                        <button onclick="parSavePdf()" class="bg-indigo-600 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-file-pdf text-[11px] ml-1"></i>حمّل PDF</button>
                         <button onclick="parSaveImg()" class="bg-slate-800 text-white py-3 rounded-xl text-xs font-black"><i class="fa-solid fa-download text-[11px] ml-1"></i>حمّل صورة</button>
                     </div>
+                    <button onclick="parPrint()" class="w-full bg-white border border-slate-200 text-slate-600 py-2 rounded-xl text-[11px] font-bold">اطبع التقرير (أو احفظه PDF من شاشة الطباعة)</button>
                     <p class="text-[10px] text-slate-400 leading-4">الصورة بتتبعت على واتساب جاهزة. لو المتصفح مش بيدعم المشاركة المباشرة، هنزّل الصورة ونفتح واتساب برسالة مختصرة.</p>
-                </div>`);
+                </div>`;
+            const box = document.getElementById('modal-content');
+            if (refresh && box) box.innerHTML = html; else openModal(html);
             const noteEl = document.getElementById('par-note');
             if (noteEl) noteEl.addEventListener('input', () => { PAR.note = noteEl.value; parPreview(); });
             parPreview();
@@ -10571,6 +10635,58 @@
             if (d.avgV != null) bits.push('الواجب ' + f1(d.avgV) + ' من ' + d.scaleV);
             bits.push('إدارة سنتر المستقبل');
             return bits.join(' | ');
+        }
+        // PDF حقيقي من صورة التقرير — من غير أي مكتبة خارجية (بيشتغل أوفلاين)
+        function parPdfBytes(cv) {
+            const b64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1] || '';
+            const bin = atob(b64);
+            const img = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) img[i] = bin.charCodeAt(i);
+            const PW = 595, PH = Math.round(PW * cv.height / cv.width);
+            const enc = new TextEncoder();
+            const parts = []; let len = 0;
+            const put = (x) => { const b = (typeof x === 'string') ? enc.encode(x) : x; parts.push(b); len += b.length; return len; };
+            const offs = {};
+            const obj = (n, dict, stream) => {
+                offs[n] = len;
+                put(n + ' 0 obj\n' + dict + '\n');
+                if (stream) { put('stream\n'); put(stream); put('\nendstream\n'); }
+                put('endobj\n');
+            };
+            put('%PDF-1.4\n');
+            obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+            obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+            obj(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>');
+            obj(4, '<< /Type /XObject /Subtype /Image /Width ' + cv.width + ' /Height ' + cv.height + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + img.length + ' >>', img);
+            const content = 'q\n' + PW + ' 0 0 ' + PH + ' 0 0 cm\n/Im0 Do\nQ\n';
+            obj(5, '<< /Length ' + content.length + ' >>', content);
+            obj(6, '<< /Producer (Center App) >>');
+            const xref = len;
+            put('xref\n0 7\n0000000000 65535 f \n');
+            for (let n = 1; n <= 6; n++) put(String(offs[n]).padStart(10, '0') + ' 00000 n \n');
+            put('trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+            const out = new Uint8Array(len); let pos = 0;
+            parts.forEach(b => { out.set(b, pos); pos += b.length; });
+            return out;
+        }
+        function parPdfName(d) {
+            const safe = String(d.name || 'student').replace(/[\\/:*?"<>|\s]+/g, '-');
+            return 'تقرير-' + safe + '-' + d.ym + '.pdf';
+        }
+        function parSavePdf() {
+            const d = parCurrent();
+            if (!d) return;
+            parSaveNote();
+            try {
+                const bytes = parPdfBytes(parCanvas(d));
+                const blob = new Blob([bytes], { type: 'application/pdf' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = parPdfName(d);
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 5000);
+                showToast('اتحمل ملف PDF');
+            } catch (e) { showToast('تعذر تنزيل PDF', 'error'); }
         }
         function parFileName(d) {
             const safe = String(d.name || 'student').replace(/[\\/:*?"<>|\s]+/g, '-');
@@ -10824,6 +10940,9 @@
             const present = att.filter(a => a.status === 'حاضر' || a.status === 'متأخر').length;
             const late = att.filter(a => a.status === 'متأخر').length;
             const absent = att.filter(a => a.status === 'غائب').length;
+            const dayLbl = (x) => { const p = String(x || '').split('-'); return p.length === 3 ? (Number(p[2]) + '/' + Number(p[1])) : String(x || ''); };
+            const absentDates = att.filter(a => a.status === 'غائب').map(a => String(a.date || '')).filter(Boolean).sort().map(dayLbl);
+            const lateDates = att.filter(a => a.status === 'متأخر').map(a => String(a.date || '')).filter(Boolean).sort().map(dayLbl);
             const gs = groupsOfStudent(s0);
             // الدرجات بتتجمع من كل حصة اتسجل فيها للطالب، حتى لو كانت في مجموعة سابها.
             const acc = {};
@@ -10857,7 +10976,7 @@
             const due = amountDueFor(s0, ym);
             const groupNames = gs.map(g => g.name);
             grades.forEach(gr => { if (groupNames.indexOf(gr.group) === -1) groupNames.push(gr.group); });
-            return { due: due, name: stu.name || '', present: present, late: late, absent: absent, grades: grades, pays: pays, paid: paid, grade: stu.grade || '', groups: groupNames };
+            return { due: due, name: stu.name || '', present: present, late: late, absent: absent, absentDates: absentDates, lateDates: lateDates, grades: grades, pays: pays, paid: paid, grade: stu.grade || '', groups: groupNames };
         }
 
         // تغطية حضور الطالب في الشهر: كام حصة في مجموعاته وليه هو صف عليها.
@@ -10893,6 +11012,8 @@
             lines.push('');
             if (d.present + d.absent === 0) lines.push('الحضور: مفيش حضور مسجل الشهر ده');
             else lines.push('الحضور: حضر ' + d.present + ' حصة' + (d.late ? ' (منهم ' + d.late + ' متأخر)' : '') + (d.absent ? '، وغاب ' + d.absent : '، ومغابش ولا حصة'));
+            if (d.absentDates && d.absentDates.length) lines.push('غاب في: ' + d.absentDates.join(' · '));
+            if (d.lateDates && d.lateDates.length) lines.push('اتأخر في: ' + d.lateDates.join(' · '));
             lines.push('');
             if (d.grades.length) {
                 lines.push('الدرجات:');
@@ -11664,7 +11785,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-192"></script>
-    <script src="qbank.js?v=20261222v2-192"></script>
+    <script src="v2boot.js?v=20261222v2-193"></script>
+    <script src="qbank.js?v=20261222v2-193"></script>
 </body>
 </html>
