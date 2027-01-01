@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-182 -->
+    <!-- build-stamp: 20261222v2-183 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-182"></script>
+    <script src="v2core.js?v=20261222v2-183"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -8842,12 +8842,18 @@
                     </div>`).join('') || '<p class="text-xs text-slate-400 text-center">لا يوجد طلاب</p>'}
                 </div>
                 ${addable.length ? `<label class="${lblCls}">إضافة من الطلاب المسجلين</label>
-                <div class="max-h-40 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100 mb-3">
+                <div class="relative mb-2">
+                    <input id="gr-search" type="search" autocomplete="off" oninput="grFilterAddable(this.value)" placeholder="ابحث باسم الطالب" class="${inputCls}" style="padding-left:2.3rem">
+                    <i class="fa-solid fa-magnifying-glass absolute text-slate-400 text-[11px]" style="left:.8rem;top:50%;transform:translateY(-50%)"></i>
+                </div>
+                <p id="gr-count" class="text-[10px] font-bold text-slate-400 mb-1"></p>
+                <div id="gr-addlist" data-total="${addable.length}" class="max-h-40 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100 mb-1">
                     ${addable.map(s => {
                         const other = groupsOfStudentName(s.name).filter(x => x !== g.name);
-                        return `<label class="flex items-start gap-2 px-3 py-2 text-xs font-bold text-slate-700"><input type="checkbox" class="gr-add" value="${esc(s.name)}" style="margin-top:3px"> <span class="flex-1"><span class="block">${esc(s.name)}</span>${other.length ? `<span class="block text-[10px] font-normal text-amber-700 mt-0.5">موجود في: ${esc(other.join('، '))} — ده مش تكرار، ممكن يكون في أكتر من مجموعة</span>` : ''}</span></label>`;
+                        return `<label class="gr-addrow flex items-start gap-2 px-3 py-2 text-xs font-bold text-slate-700" data-name="${esc(s.name)}"><input type="checkbox" class="gr-add" value="${esc(s.name)}" style="margin-top:3px"> <span class="flex-1"><span class="block">${esc(s.name)}</span>${other.length ? `<span class="block text-[10px] font-normal text-amber-700 mt-0.5">موجود في: ${esc(other.join('، '))} — ده مش تكرار، ممكن يكون في أكتر من مجموعة</span>` : ''}</span></label>`;
                     }).join('')}
                 </div>
+                <p id="gr-noresult" class="text-[11px] font-bold text-slate-400 text-center py-3 mb-2" style="display:none">مفيش نتائج</p>
                 <button onclick="grpAddPicked()" class="w-full mb-3 bg-indigo-600 text-white py-3 rounded-xl text-xs font-bold">إضافة المحدد للمجموعة</button>` : ''}
                 <form onsubmit="grpAddTyped(event)" class="space-y-2">
                     <label class="${lblCls}">أو أسماء جديدة (اسم في كل سطر)</label>
@@ -8859,6 +8865,27 @@
                     <button onclick="goGroupAttendance('${g.id}')" class="py-2.5 rounded-xl bg-sky-50 border border-sky-100 text-sky-700 text-xs font-bold">الحضور</button>
                     <button onclick="goGroupGrades('${g.id}')" class="py-2.5 rounded-xl bg-violet-50 border border-violet-100 text-violet-700 text-xs font-bold">الدرجات</button>
                 </div>`);
+        }
+
+        // بحث في «إضافة من الطلاب المسجلين»: بيفلتر القايمة كلها (مش المعروض بس) بنفس تنضيف الأسماء
+        function grFilterAddable(v) {
+            const list = document.getElementById('gr-addlist');
+            if (!list) return;
+            const q = nameNorm(v || '').toLowerCase();
+            const toks = q.split(' ').filter(Boolean);
+            const rows = [...list.querySelectorAll('.gr-addrow')];
+            let shown = 0;
+            rows.forEach(row => {
+                const n = nameNormKey(row.getAttribute('data-name') || '');
+                const flat = n.replace(/\s+/g, '');
+                const ok = !toks.length || toks.every(t => n.indexOf(t) !== -1 || flat.indexOf(t.replace(/\s+/g, '')) !== -1);
+                row.style.display = ok ? '' : 'none';
+                if (ok) shown++;
+            });
+            const nores = document.getElementById('gr-noresult');
+            if (nores) nores.style.display = (!shown && toks.length) ? '' : 'none';
+            const cnt = document.getElementById('gr-count');
+            if (cnt) cnt.textContent = toks.length ? (shown + ' نتيجة من ' + rows.length) : '';
         }
 
         function grpAddPicked() {
@@ -11175,7 +11202,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-182"></script>
-    <script src="qbank.js?v=20261222v2-182"></script>
+    <script src="v2boot.js?v=20261222v2-183"></script>
+    <script src="qbank.js?v=20261222v2-183"></script>
 </body>
 </html>
