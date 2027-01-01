@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-188 -->
+    <!-- build-stamp: 20261222v2-189 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-188"></script>
+    <script src="v2core.js?v=20261222v2-189"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -10913,6 +10913,64 @@
             return lines.join('\n');
         }
 
+        // آخر تقرير مفتوح — عشان «رجوع» من قايمة التواريخ ترجّع لنفس الطالب والشهر
+        const MRL = { sid: null, ym: null };
+        // قايمة الحصص بتواريخها لطالب في شهر: حاضر/متأخر أو غائب — نفس مصدر أرقام التقرير
+        function mrAttList(kind) {
+            const sel = document.getElementById('mr-student');
+            const msel = document.getElementById('mr-month');
+            const st = sel ? studentById(sel.value) : null;
+            const ym = (msel && msel.value) || todayISO().slice(0, 7);
+            if (!st) return;
+            const s0 = resolveStudent(st) || st;
+            MRL.sid = String(st.id); MRL.ym = ym;
+            const all = attendanceFor(s0, ym);
+            const isAbsent = kind === 'absent';
+            const rows = all.filter(a => isAbsent ? a.status === 'غائب' : (a.status === 'حاضر' || a.status === 'متأخر'))
+                .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+            const card = (a) => {
+                const g = groupById(a.groupId);
+                const d = String(a.date || '');
+                const n = g ? ghubSessNo(g, d) : 0;
+                const s2 = g ? sessFindSession(g, d) : null;
+                const mem = g ? (g.students || []).find(x => (x.sid != null && String(x.sid) === String(s0.id)) || nameNormKey(x.name) === nameNormKey(s0.name)) : null;
+                const markBits = [];
+                if (g && s2 && mem) {
+                    const t = getCell(g, s2, mem, 't'), v = getCell(g, s2, mem, 'v'), m = getCell(g, s2, mem, 'm');
+                    if (m !== '') markBits.push('امتحان ' + m + '/' + maxOf(s2, 'm'));
+                    if (t !== '') markBits.push('تسميع ' + t + '/' + maxOf(s2, 't'));
+                    if (v !== '') markBits.push('واجب ' + v + '/' + maxOf(s2, 'h'));
+                }
+                const badge = a.status === 'غائب'
+                    ? '<span class="text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-0.5">غايب</span>'
+                    : (a.status === 'متأخر'
+                        ? '<span class="text-[10px] font-black text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-0.5">متأخر</span>'
+                        : '<span class="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5">حاضر</span>');
+                return `<div class="bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11.5px] font-black text-slate-800 flex-1">${esc(fmtDate(d))}${n ? ' · حصة ' + n : ''}</span>
+                        ${badge}
+                    </div>
+                    <p class="text-[10px] text-slate-500 mt-0.5">${esc(g ? g.name : 'مجموعة مش موجودة')}${s2 && s2.exam ? ' · امتحان' : ''}${s2 && s2.noT ? ' · من غير تسميع' : ''}</p>
+                    ${markBits.length ? `<p class="text-[10px] font-bold text-indigo-700 mt-0.5">${esc(markBits.join(' · '))}</p>` : ''}
+                </div>`;
+            };
+            const title = isAbsent ? 'حصص الغياب' : 'حصص الحضور';
+            const others = all.filter(a => isAbsent ? (a.status === 'حاضر' || a.status === 'متأخر') : a.status === 'غائب').length;
+            openModal(`${modalHead(title + ' — ' + monthLabel(ym))}
+                <p class="text-[11px] font-bold text-slate-600 mb-1">${esc(s0.name || '')} · ${rows.length} ${isAbsent ? 'غياب' : 'حضور'}${others ? ' · و' + others + (isAbsent ? ' حضور' : ' غياب') : ''}</p>
+                <div class="space-y-1.5 max-h-[52vh] overflow-y-auto mt-2">${rows.map(card).join('') || `<p class="text-[11px] text-slate-400 text-center py-6">مفيش ${isAbsent ? 'غياب' : 'حضور'} مسجل الشهر ده</p>`}</div>
+                <button type="button" onclick="mrBackToReport()" class="w-full mt-3 bg-slate-800 text-white py-2.5 rounded-xl text-[11.5px] font-black">رجوع للتقرير</button>
+                <button type="button" onclick="closeModal()" class="w-full mt-1.5 text-slate-500 py-2 text-xs font-bold">إغلاق</button>`);
+        }
+        function mrBackToReport() {
+            const sid = MRL.sid, ym = MRL.ym;
+            closeModal();
+            openMonthReportModal(sid);
+            const msel = document.getElementById('mr-month');
+            if (msel && ym) { msel.value = ym; genMonthReport(); }
+        }
+
         function openMonthReportModal(sid) {
             const students = DB.get('students');
             if (!students.length) { showToast('ضيف طلاب الأول', 'error'); return; }
@@ -10946,9 +11004,15 @@
             const txt = monthReportText(st, ym);
             document.getElementById('mr-text').value = txt;
             const box = (t, v, cls) => `<div class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-center"><p class="text-[10px] font-bold text-slate-400">${t}</p><p class="text-sm font-black ${cls}">${v}</p></div>`;
+            // حضور/غياب: بيفتحوا قايمة الحصص بتواريخها — نفس أرقام البوكس بالظبط
+            const attBox = (t, v, cls, kind) => `<button type="button" onclick="mrAttList('${kind}')" class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-center active:bg-slate-100">
+                <p class="text-[10px] font-bold text-slate-400">${t}</p>
+                <p class="text-sm font-black ${cls}">${v}</p>
+                <p class="text-[9px] font-bold text-slate-400 mt-0.5">التواريخ ‹</p>
+            </button>`;
             const hasDue = d.due.lines.length > 0;
             document.getElementById('mr-summary').className = hasDue ? 'grid grid-cols-4 gap-1.5' : 'grid grid-cols-3 gap-2';
-            document.getElementById('mr-summary').innerHTML = box('حضور', d.present, 'text-emerald-600') + box('غياب', d.absent, 'text-rose-600') + ((window.V2 ? V2.canFinance() : true) ? box('مدفوع', d.paid + ' ج', 'text-indigo-600') + (hasDue ? box('متبقي', d.due.remaining + ' ج', d.due.remaining > 0 ? 'text-amber-600' : 'text-emerald-600') : '') : '');
+            document.getElementById('mr-summary').innerHTML = attBox('حضور', d.present, 'text-emerald-600', 'present') + attBox('غياب', d.absent, 'text-rose-600', 'absent') + ((window.V2 ? V2.canFinance() : true) ? box('مدفوع', d.paid + ' ج', 'text-indigo-600') + (hasDue ? box('متبقي', d.due.remaining + ' ج', d.due.remaining > 0 ? 'text-amber-600' : 'text-emerald-600') : '') : '');
             const digits = String(st && st.phone || '').replace(/\D/g, '');
             const intl = digits.startsWith('20') ? digits : (digits.startsWith('0') ? '2' + digits : digits);
             const wa = document.getElementById('mr-wa');
@@ -11403,7 +11467,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-188"></script>
-    <script src="qbank.js?v=20261222v2-188"></script>
+    <script src="v2boot.js?v=20261222v2-189"></script>
+    <script src="qbank.js?v=20261222v2-189"></script>
 </body>
 </html>
