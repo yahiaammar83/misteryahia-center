@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-189 -->
+    <!-- build-stamp: 20261222v2-192 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-189"></script>
+    <script src="v2core.js?v=20261222v2-192"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -10311,7 +10311,11 @@
             const st = parStudentOf(sid);
             if (!st) return null;
             ym = ym || todayISO().slice(0, 7);
-            const d = monthReportData(st, ym);
+            // تقرير ولي الأمر بياخد أرقام السيرفر لو موجودة (نفس قراءة شاشة التقرير)، وإلا الجهاز معلَّم
+            const srvSnap = mrSrvCacheFor(st, ym);
+            const d = monthReportData(st, ym, srvSnap ? srvSnap.rows : null);
+            d.fromServer = !!srvSnap;
+            d.serverAt = srvSnap ? srvSnap.at : 0;
             const gs = parGroupsOf(st);
             const g = gs[0] || null;
             const canMoney = !(window.V2 && !V2.canFinance());
@@ -10329,7 +10333,7 @@
                     exams.push({ name: ghubExamName(x), mark: markText(v), max: sessMax(g, x, 'm') });
                 });
             }
-            const cov = attCoverageOf(st, ym);
+            const cov = attCoverageOf(st, ym, srvSnap ? srvSnap.rows : null);
             const attShort = cov.total > 0 && cov.done < cov.total;
             const attN = d.present + d.late + d.absent;
             const attPct = attN ? Math.round((d.present + d.late) / attN * 100) : null;
@@ -10814,9 +10818,9 @@
             return l.kind === 'month' ? '- ' + l.name + ' (اشتراك شهري): ' + l.sum + ' جنيه' : '- ' + l.name + ': ' + l.n + ' حصة × ' + l.rate + ' = ' + l.sum + ' جنيه';
         }
 
-        function monthReportData(student, ym) {
+        function monthReportData(student, ym, attRows) {
             const s0 = resolveStudent(student);
-            const att = attendanceFor(s0, ym);
+            const att = attRows || attendanceFor(s0, ym);
             const present = att.filter(a => a.status === 'حاضر' || a.status === 'متأخر').length;
             const late = att.filter(a => a.status === 'متأخر').length;
             const absent = att.filter(a => a.status === 'غائب').length;
@@ -10856,28 +10860,31 @@
             return { due: due, name: stu.name || '', present: present, late: late, absent: absent, grades: grades, pays: pays, paid: paid, grade: stu.grade || '', groups: groupNames };
         }
 
-        // تغطية الحضور في الشهر: كام حصة في سجل المجموعة عليها صفوف حضور فعلًا
-        function attCoverageOf(student, ym) {
+        // تغطية حضور الطالب في الشهر: كام حصة في مجموعاته وليه هو صف عليها.
+        // (قبل كده كانت بتعدّ صفوف المجموعة كلها، فكانت بتقول «تمام» والطالب نفسه ناقصه أيام)
+        function attCoverageOf(student, ym, attRows) {
             const s0 = resolveStudent(student);
+            if (!s0) return { total: 0, done: 0, gaps: [], missingDates: [] };
             const gs = groupsOfStudent(s0);
             const t = todayISO();
+            const mine = new Set((attRows || attendanceFor(s0, ym)).map(a => String(a.groupId) + '|' + String(a.date)));
             let total = 0, done = 0;
-            const gaps = [];
+            const gaps = [], missingDates = [];
             gs.forEach(g => {
-                const rows = DB.get('attendance');
                 grpMonthDates(g, ym).forEach(x => {
                     const d = String(x.date || '');
                     if (d.length !== 10 || d > t) return;
                     total++;
-                    const has = rows.some(a => String(a.groupId) === String(g.id) && String(a.date) === d);
-                    if (has) done++; else gaps.push({ gid: g.id, gname: g.name, date: d });
+                    if (mine.has(String(g.id) + '|' + d)) done++;
+                    else { gaps.push({ gid: g.id, gname: g.name, date: d }); if (missingDates.indexOf(d) === -1) missingDates.push(d); }
                 });
             });
-            return { total: total, done: done, gaps: gaps };
+            missingDates.sort();
+            return { total: total, done: done, gaps: gaps, missingDates: missingDates };
         }
 
-        function monthReportText(student, ym) {
-            const d = monthReportData(student, ym);
+        function monthReportText(student, ym, attRows) {
+            const d = monthReportData(student, ym, attRows);
             const name = d.name;
             const lines = [];
             lines.push('تقرير شهر ' + monthLabel(ym));
@@ -10971,18 +10978,184 @@
             if (msel && ym) { msel.value = ym; genMonthReport(); }
         }
 
+        // ===== قراءة حضور الطالب من السيرفر (المصدر الأساسي للتقرير) =====
+        const MRSRV = { key: '', at: 0, ok: false, rows: [], err: '', loading: false };
+        async function mrServerAtt(st, ym, force) {
+            const key = String(st && st.id) + '|' + String(ym);
+            if (!force && MRSRV.key === key && MRSRV.ok && Date.now() - MRSRV.at < 60000) return MRSRV;
+            if (!(window.V2 && V2.readRows)) { MRSRV.err = 'مفيش قراءة من السيرفر'; MRSRV.ok = false; return MRSRV; }
+            if (!V2.session) { MRSRV.err = 'مش مسجل دخول'; MRSRV.ok = false; return MRSRV; }
+            const s0 = resolveStudent(st) || st;
+            const gs = groupsOfStudent(s0);
+            const keyName = nameNormKey(s0.name);
+            const out = [];
+            MRSRV.loading = true;
+            let err = '';
+            for (const g of gs) {
+                const r = await V2.readRows('attendance', { eq: { group_id: String(g.id) } });
+                if (!r.ok) { err = r.error || 'القراءة فشلت'; break; }
+                (r.rows || []).forEach(x => {
+                    if (!x || !x.data || x.deleted_at) return;
+                    const d = x.data;
+                    const mine = (d.studentId != null && String(d.studentId) === String(s0.id)) || (d.studentId == null && nameNormKey(d.studentName) === keyName);
+                    if (!mine) return;
+                    if (String(d.date || '').slice(0, 7) !== String(ym)) return;
+                    out.push(d);
+                });
+            }
+            MRSRV.loading = false;
+            if (err) { MRSRV.key = key; MRSRV.at = Date.now(); MRSRV.ok = false; MRSRV.err = err; MRSRV.rows = []; return MRSRV; }
+            const seen = {};
+            const uniq = out.filter(a => {
+                const k = String(a.groupId) + '|' + String(a.date) + '|' + String(a.studentId != null ? a.studentId : nameNormKey(a.studentName));
+                if (seen[k]) { if ((Number(a.id) || 0) >= (Number(seen[k].id) || 0)) seen[k] = a; return false; }
+                seen[k] = a; return true;
+            });
+            // الأحدث بيكسب لو فيه أكتر من صف لنفس اليوم
+            const finalRows = Object.keys(seen).map(k => seen[k]);
+            MRSRV.key = key; MRSRV.at = Date.now(); MRSRV.ok = true; MRSRV.err = ''; MRSRV.rows = finalRows;
+            return MRSRV;
+        }
+        function mrSrvCacheFor(st, ym) {
+            const key = String(st && st.id) + '|' + String(ym);
+            return (MRSRV.key === key && MRSRV.ok) ? MRSRV : null;
+        }
+        // ===== حداثة البيانات: آخر سحب من السيرفر + التغييرات اللي لسه ما وصلتش =====
+        function mrFreshInfo() {
+            const q = (window.V2 && V2.queue) ? V2.queue().length : 0;
+            const f = (window.V2 && V2.failedOps) ? V2.failedOps().length : 0;
+            const lastFull = (window.V2 && V2.lastFullAt) ? Number(V2.lastFullAt) : 0;
+            const lastAny = (window.V2 && V2.lastPull && V2.lastPull.at && !V2.lastPull.error) ? Date.parse(V2.lastPull.at) : 0;
+            const at = lastFull || lastAny;
+            const ageMin = at ? Math.floor((Date.now() - at) / 60000) : null;
+            const online = (typeof navigator === 'undefined') ? true : navigator.onLine;
+            return { q: q, f: f, at: at, ageMin: ageMin, online: online, fresh: !!at && ageMin != null && ageMin <= 5 && q === 0 && f === 0 };
+        }
+        async function mrPullNow() {
+            if (!(window.V2 && V2.pullFull)) { showToast('مفيش مزامنة متاحة دلوقتي', 'error'); return; }
+            if (!V2.session) { showToast('مش مسجل دخول', 'error'); return; }
+            showToast('بسحب من السيرفر…');
+            try { await V2.pullFull(); } catch (e) { }
+            const lp = (window.V2 && V2.lastPull) || {};
+            if (lp.error) showToast('السحب فشل: ' + lp.error, 'error');
+            else showToast('اتحدث من السيرفر');
+            if (document.getElementById('mr-summary')) genMonthReport();
+            else if (document.getElementById('modal-content') && MRS.sid) mrServerView();
+        }
+        // ===== حضور الطالب على السيرفر (قراءة فقط) =====
+        // بيقرا صفوف الحضور من السيرفر بسيشن صاحب السنتر (قراءة anon بترجع 401)،
+        // وبيحط جنب كل تاريخ: اللي على الجهاز واللي على السيرفر، والمحذوف ناعم لو موجود.
+        const MRS = { loading: false, at: 0, err: '', rows: [], sid: null, ym: null, byDate: {} };
+        async function mrServerView() {
+            const sel = document.getElementById('mr-student');
+            const msel = document.getElementById('mr-month');
+            const st = sel ? studentById(sel.value) : null;
+            const ym = (msel && msel.value) || todayISO().slice(0, 7);
+            if (!st) return;
+            MRS.sid = String(st.id); MRS.ym = ym; MRS.rows = []; MRS.byDate = {}; MRS.err = ''; MRS.at = 0;
+            if (!(window.V2 && V2.readRows)) { showToast('مفيش قراءة من السيرفر', 'error'); return; }
+            if (!V2.session) { showToast('مش مسجل دخول', 'error'); return; }
+            MRS.loading = true;
+            openModal(`${modalHead('حضور الطالب على السيرفر')}<p class="text-[11px] text-slate-500">بقرأ من السيرفر…</p>`);
+            const s0 = resolveStudent(st) || st;
+            const gs = groupsOfStudent(s0);
+            const key = nameNormKey(s0.name);
+            const all = [];
+            for (const g of gs) {
+                const r = await V2.readRows('attendance', { eq: { group_id: String(g.id) } });
+                if (!r.ok) { MRS.err = r.error || 'القراءة فشلت'; break; }
+                (r.rows || []).forEach(x => {
+                    const d = x && x.data ? x.data : null;
+                    if (!d) return;
+                    const mine = (d.studentId != null && String(d.studentId) === String(s0.id)) || (d.studentId == null && nameNormKey(d.studentName) === key);
+                    if (!mine) return;
+                    if (String(d.date || '').slice(0, 7) !== String(ym)) return;
+                    all.push({ gid: g.id, gname: g.name, date: String(d.date || ''), status: String(d.status || ''), deleted: x.deleted_at ? String(x.deleted_at) : '' });
+                });
+            }
+            MRS.loading = false; MRS.at = Date.now(); MRS.rows = all;
+            const by = {};
+            all.forEach(x => {
+                const k = x.date;
+                const cur = by[k] || (by[k] = { date: k, gname: x.gname, live: '', del: '' });
+                if (x.deleted) { if (!cur.del || x.deleted > cur.del) cur.del = x.deleted; }
+                else if (!cur.live || x.status === 'غائب') cur.live = x.status;
+            });
+            MRS.byDate = by;
+            mrServerRender();
+        }
+        function mrServerRender() {
+            const st = studentById(MRS.sid) || {};
+            const ym = MRS.ym;
+            const s0 = resolveStudent(st) || st;
+            const gs = groupsOfStudent(s0);
+            const local = {};
+            attendanceFor(s0, ym).forEach(a => { local[String(a.date)] = a.status; });
+            const dates = {};
+            gs.forEach(g => grpMonthDates(g, ym).forEach(x => { const d = String(x.date || ''); if (d) dates[d] = 1; }));
+            Object.keys(local).forEach(d => dates[d] = 1);
+            Object.keys(MRS.byDate).forEach(d => dates[d] = 1);
+            const list = Object.keys(dates).sort();
+            let nP = 0, nA = 0, nL = 0, nDel = 0, nNone = 0;
+            const rows = list.map(d => {
+                const srv = MRS.byDate[d] || null;
+                const loc = local[d] || '';
+                const srvTxt = srv && srv.live ? srv.live : 'مفيش تسجيل';
+                if (srv && srv.live === 'غائب') nA++; else if (srv && srv.live === 'متأخر') nL++; else if (srv && srv.live) nP++; else nNone++;
+                if (srv && srv.del) nDel++;
+                const g = gs.find(x => x.name === (srv && srv.gname)) || gs[0];
+                const n = g ? ghubSessNo(g, d) : 0;
+                const same = (loc || '') === (srv && srv.live ? srv.live : '');
+                return `<div class="bg-white border ${same ? 'border-slate-200' : 'border-amber-300'} rounded-2xl px-3 py-2">
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11.5px] font-black text-slate-800 flex-1">${esc(fmtDate(d))}${n ? ' · حصة ' + n : ''}</span>
+                        ${srv && srv.del ? `<span class="text-[9.5px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-1.5 py-0.5">محذوف ${esc(fmtDate(srv.del.slice(0, 10)))}</span>` : ''}
+                    </div>
+                    <p class="text-[10px] mt-0.5"><span class="font-bold text-slate-500">الجهاز:</span> <span class="font-black ${loc === 'غائب' ? 'text-rose-600' : loc ? 'text-emerald-600' : 'text-slate-400'}">${esc(loc || 'مفيش صف')}</span> · <span class="font-bold text-slate-500">السيرفر:</span> <span class="font-black ${srvTxt === 'غائب' ? 'text-rose-600' : srvTxt === 'مفيش تسجيل' ? 'text-slate-400' : 'text-emerald-600'}">${esc(srvTxt)}</span></p>
+                </div>`;
+            }).join('');
+            openModal(`${modalHead('حضور الطالب على السيرفر — ' + monthLabel(ym))}
+                <p class="text-[11px] font-bold text-slate-600 mb-1">${esc(s0.name || '')} · ${esc((gs.map(x => x.name).join(' · ')) || 'مفيش مجموعة')}</p>
+                ${MRS.err ? `<p class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-2">مش قادر أقرأ من السيرفر: ${esc(MRS.err)}</p>` : `<p class="text-[10.5px] font-bold text-slate-500 mb-1">السيرفر: ${nP} حاضر · ${nL} متأخر · ${nA} غايب · ${nNone} من غير تسجيل${nDel ? ' · ' + nDel + ' تاريخ فيه صفوف محذوفة' : ''}</p>`}
+                <div class="space-y-1.5 max-h-[50vh] overflow-y-auto mt-2">${rows || '<p class="text-[11px] text-slate-400 text-center py-6">مفيش تواريخ الشهر ده</p>'}</div>
+                ${nDel ? `<p class="text-[10px] text-rose-700 leading-4 mt-2">التواريخ اللي عليها «محذوف» ليها صفوف متشالة ناعم على السيرفر — تقدر ترجّعها من: المزيد ← حالة حفظ الحضور ← اقرأ المحذوف.</p>` : ''}
+                <button type="button" onclick="mrServerView()" class="w-full mt-2 bg-white border border-slate-200 text-slate-600 py-2 rounded-xl text-[10.5px] font-black">اقرأ من السيرفر تاني</button>
+                <button type="button" onclick="mrBackToReport()" class="w-full mt-1.5 bg-slate-800 text-white py-2.5 rounded-xl text-[11.5px] font-black">رجوع للتقرير</button>
+                <p class="text-[9.5px] text-slate-400 mt-1">آخر قراءة ${esc(attClock(MRS.at))}</p>`);
+        }
+
+        // التقرير بيقرا من السيرفر الأول: أول رسم سريع من الجهاز، وبعدها أرقام السيرفر
+        async function mrLoadServer(force) {
+            const sel = document.getElementById('mr-student');
+            const msel = document.getElementById('mr-month');
+            const st = sel ? studentById(sel.value) : null;
+            const ym = (msel && msel.value) || todayISO().slice(0, 7);
+            if (!st) return;
+            genMonthReport(null, { src: 'device', tmp: true });
+            const srv = await mrServerAtt(st, ym, !!force);
+            if (!document.getElementById('mr-summary')) return;   // الشيت اتقفل
+            const cur = document.getElementById('mr-student');
+            if (!cur || String(cur.value) !== String(st.id)) return;  // اتغير الطالب
+            if (srv.ok) genMonthReport(srv.rows, { src: 'server', at: srv.at });
+            else genMonthReport(null, { src: 'device', err: srv.err || 'القراءة فشلت' });
+        }
+        function mrReload() { genMonthReport(); mrLoadServer(false); }
+
         function openMonthReportModal(sid) {
             const students = DB.get('students');
             if (!students.length) { showToast('ضيف طلاب الأول', 'error'); return; }
             openModal(`${modalHead('تقرير شهري للطالب')}
                 <div class="space-y-3">
                     <div><label class="${lblCls}">الطالب</label>
-                        <select id="mr-student" onchange="genMonthReport()" class="${inputCls}">${students.map(s => `<option value="${esc(String(s.id))}">${esc(studentLabel(s))}</option>`).join('')}</select>
+                        <select id="mr-student" onchange="mrReload()" class="${inputCls}">${students.map(s => `<option value="${esc(String(s.id))}">${esc(studentLabel(s))}</option>`).join('')}</select>
                     </div>
                     <div><label class="${lblCls}">الشهر</label>
-                        <select id="mr-month" onchange="genMonthReport()" class="${inputCls}">${monthOptions(8)}</select>
+                        <select id="mr-month" onchange="mrReload()" class="${inputCls}">${monthOptions(8)}</select>
                     </div>
                     <div id="mr-summary" class="grid grid-cols-3 gap-2"></div>
+                    <div id="mr-fresh" class="text-[10px] font-bold text-slate-500 text-center"></div>
+                    <button type="button" onclick="mrServerView()" class="w-full bg-white border border-indigo-200 text-indigo-700 py-2.5 rounded-xl text-[11.5px] font-black">حضور الطالب على السيرفر — قارن</button>
+                    <button type="button" onclick="mrPullNow()" class="w-full bg-white border border-slate-200 text-slate-700 py-2.5 rounded-xl text-[11.5px] font-black">اسحب من السيرفر دلوقتي</button>
                     <div id="mr-warn"></div>
                     <div><label class="${lblCls}">التقرير (تقدر تعدله)</label>
                         <textarea id="mr-text" rows="11" class="${inputCls} leading-6"></textarea>
@@ -10994,14 +11167,15 @@
                     <button type="button" onclick="closeModal()" class="w-full text-slate-500 py-2 text-xs font-bold">إغلاق</button>
                 </div>`);
             if (sid != null) { const sel = document.getElementById('mr-student'); if (sel) sel.value = String(sid); }
-            genMonthReport();
+            mrLoadServer(true);
         }
 
-        function genMonthReport() {
+        function genMonthReport(attRows, srcInfo) {
             const st = studentById(document.getElementById('mr-student').value);
             const ym = document.getElementById('mr-month').value || todayISO().slice(0, 7);
-            const d = monthReportData(st, ym);
-            const txt = monthReportText(st, ym);
+            const d = monthReportData(st, ym, attRows);
+            const txt = monthReportText(st, ym, attRows);
+            const src = srcInfo || { src: 'device', tmp: true };
             document.getElementById('mr-text').value = txt;
             const box = (t, v, cls) => `<div class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-center"><p class="text-[10px] font-bold text-slate-400">${t}</p><p class="text-sm font-black ${cls}">${v}</p></div>`;
             // حضور/غياب: بيفتحوا قايمة الحصص بتواريخها — نفس أرقام البوكس بالظبط
@@ -11017,14 +11191,25 @@
             const intl = digits.startsWith('20') ? digits : (digits.startsWith('0') ? '2' + digits : digits);
             const wa = document.getElementById('mr-wa');
             // التقرير ما يتبعتش بنسبة حضور ناقصة: لازم كل حصص الشهر عليها حضور
-            const cov = attCoverageOf(st, ym);
+                        const fresh = mrFreshInfo();
+            const freshEl = document.getElementById('mr-fresh');
+            if (freshEl) {
+                if (src.src === 'server') {
+                    freshEl.className = 'text-[10px] font-bold text-emerald-700 text-center';
+                    freshEl.textContent = 'الأرقام دي من السيرفر · اتقرأت ' + attClock(src.at);
+                } else {
+                    freshEl.className = 'text-[10px] font-bold text-amber-700 text-center';
+                    freshEl.textContent = (src.tmp ? 'بقرأ من السيرفر… (الأرقام اللي تحت من الجهاز لحد ما توصل)' : 'الأرقام دي من الجهاز — مش من السيرفر' + (src.err ? ' (' + src.err + ')' : ''));
+                }
+            }
+            const cov = attCoverageOf(st, ym, attRows);
             const warn = document.getElementById('mr-warn');
             const copyBtn = document.getElementById('mr-copy');
             if (warn) {
                 if (cov.total && cov.done < cov.total) {
                     warn.innerHTML = `<div class="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
                         <p class="text-[11px] font-black text-rose-700">الحضور مسجل على ${cov.done} حصة من ${cov.total}</p>
-                        <p class="text-[11px] text-rose-700 leading-5 mt-1">فيه ${cov.total - cov.done} حصة من غير حضور — سجلها الأول عشان التقرير ما يطلعش بنسبة غلط.</p>
+                        <p class="text-[11px] text-rose-700 leading-5 mt-1">ناقص ${cov.total - cov.done} حصة من غير تسجيل لـ${esc(String((studentById(document.getElementById('mr-student').value) || {}).name || 'الطالب'))}: ${esc((cov.missingDates || []).map(d => fmtDate(d)).join(' · '))}</p>
                         <button type="button" onclick="closeModal(); switchTab('missing')" class="w-full mt-2 bg-rose-600 text-white py-2 rounded-lg text-[11px] font-black">افتح الحصص الناقصة</button>
                     </div>`;
                     wa.removeAttribute('href');
@@ -11032,6 +11217,17 @@
                     wa.className = 'py-3 rounded-xl bg-slate-300 text-white text-xs font-bold text-center';
                     wa.style.pointerEvents = 'auto';
                     if (copyBtn) { copyBtn.disabled = true; copyBtn.className = 'py-3 rounded-xl bg-slate-300 text-white text-xs font-bold'; copyBtn.textContent = 'سجل الحضور الأول'; }
+                } else if (src.src !== 'server') {
+                    // الأرقام على الجهاز مش حديثة: لازم سحب من السيرفر الأول عشان التقرير ما يطلعش غلط
+                    warn.innerHTML = `<div class="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                        <p class="text-[11px] font-black text-amber-900">مش قادر أقرأ من السيرفر — الأرقام دي من الجهاز</p>
+                        <p class="text-[11px] text-amber-800 leading-5 mt-1">${src.err ? esc(src.err) + '. ' : ''}التقرير ما يتبعتش غير بأرقام السيرفر. جرّب تقرا تاني.</p>
+                        <button type="button" onclick="mrLoadServer(true)" class="w-full mt-2 bg-amber-600 text-white py-2 rounded-lg text-[11px] font-black">اقرا من السيرفر تاني</button>
+                    </div>`;
+                    if (copyBtn) { copyBtn.disabled = true; copyBtn.className = 'py-3 rounded-xl bg-slate-300 text-white text-xs font-bold'; copyBtn.textContent = 'اقرا من السيرفر الأول'; }
+                    wa.className = 'py-3 rounded-xl bg-slate-300 text-white text-xs font-bold text-center';
+                    wa.setAttribute('onclick', "showToast('اسحب من السيرفر الأول','error'); return false;");
+                    wa.style.pointerEvents = 'auto';
                 } else {
                     warn.innerHTML = cov.total ? `<div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"><p class="text-[11px] font-black text-emerald-700">الحضور مسجل على كل حصص الشهر (${cov.done} من ${cov.total})</p></div>` : '';
                     if (copyBtn) { copyBtn.disabled = false; copyBtn.className = 'py-3 rounded-xl bg-slate-800 text-white text-xs font-bold'; copyBtn.textContent = 'نسخ التقرير'; }
@@ -11039,7 +11235,8 @@
                     wa.removeAttribute('onclick');
                 }
             }
-            wa.href = (cov.total && cov.done < cov.total) ? '#' : (intl ? 'https://wa.me/' + intl + '?text=' + encodeURIComponent(txt) : '#');
+            const blocked = (cov.total && cov.done < cov.total) || src.src !== 'server';
+            wa.href = blocked ? '#' : (intl ? 'https://wa.me/' + intl + '?text=' + encodeURIComponent(txt) : '#');
             if (!intl) wa.setAttribute('title', 'مفيش رقم لولي الأمر');
         }
 
@@ -11467,7 +11664,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-189"></script>
-    <script src="qbank.js?v=20261222v2-189"></script>
+    <script src="v2boot.js?v=20261222v2-192"></script>
+    <script src="qbank.js?v=20261222v2-192"></script>
 </body>
 </html>

@@ -343,6 +343,36 @@ const V2 = (function () {
     // جداول البيانات اللي بتتسحب بالمزامنة (فيها updated_at و deleted_at).
     // staff / staff_groups بيتقروا لوحدهم من listStaff.
     const TABLES = ['students', 'teachers', 'teacher_pay', 'groups', 'enrollments', 'sessions', 'attendance', 'gradebook', 'finances', 'settings', 'parentlog'];
+    // السحب بيقرا صفحة صفحة: Supabase بيرجع 1000 صف كحد أقصى للطلب الواحد،
+    // والسحب القديم كان طلب واحد بس — فكان بياخد أول 1000 صف ويسقط الباقي،
+    // وبعدها الاستبدال كان بيمسح من الجهاز كل صف مش في الـ1000 دول.
+    const PULL_PAGE = 1000;
+    async function pullOneTable(c, t, filter) {
+        const acc = [];
+        for (let from = 0; from < 200000; from += PULL_PAGE) {
+            let q = c.from(t).select('*');
+            q = filter === 'all' ? q.is('deleted_at', null) : q.gte('updated_at', filter);
+            q = q.order('updated_at', { ascending: true }).order('id', { ascending: true }).range(from, from + PULL_PAGE - 1);
+            const r = await q;
+            if (r.error) throw new Error(t + ': ' + r.error.message);
+            const rows = r.data || [];
+            rows.forEach(x => acc.push(x));
+            if (rows.length < PULL_PAGE) return { rows: acc, complete: true };
+        }
+        return { rows: acc, complete: false };
+    }
+    async function pullTablesPaged(filter) {
+        await loadSupabase();
+        const c = sb();
+        const tables = {};
+        let complete = true;
+        for (const t of TABLES) {
+            const r = await pullOneTable(c, t, filter);
+            tables[t] = r.rows;
+            if (!r.complete) complete = false;
+        }
+        return { tables: tables, complete: complete };
+    }
     const supabaseBackend = {
         kind: 'supabase',
         async currentSession() {
@@ -537,29 +567,18 @@ const V2 = (function () {
             return { ok: true, freed: true };
         },
         // كل الجداول بتتسحب مع بعض (مش واحدة ورا التانية) — الدخول بيخلص في ثانية تقريباً
-        async pullTables(filter) {
-            await loadSupabase();
-            const c = sb();
-            const res = await Promise.all(TABLES.map(t => {
-                let q = c.from(t).select('*');
-                q = filter === 'all' ? q.is('deleted_at', null) : q.gt('updated_at', filter);
-                return q.then(r => ({ t, data: r.data, error: r.error }));
-            }));
-            const tables = {};
-            for (const r of res) {
-                if (r.error) throw new Error(r.t + ': ' + r.error.message);
-                tables[r.t] = r.data || [];
-            }
-            return tables;
-        },
         async pullAll() {
-            const tables = await this.pullTables('all');
-            return { tables, cursor: maxUpdated(tables) };
+            const r = await pullTablesPaged('all');
+            return { tables: r.tables, cursor: maxUpdated(r.tables), complete: r.complete };
         },
         async pullSince(cursor) {
             if (!cursor) return this.pullAll();
-            const tables = await this.pullTables(cursor);
-            return { tables, cursor: maxUpdated(tables) || cursor };
+            // بنرجع 5 دقايق لورا: updated_at بيتكتب من ساعة الأجهزة، وأي فرق في الساعة
+            // (أو صف بنفس اللحظة) كان بيخلي الصف ما يوصلش للجهاز ده خالص.
+            const t = Date.parse(cursor);
+            const from = isNaN(t) ? cursor : new Date(t - 5 * 60 * 1000).toISOString();
+            const r = await pullTablesPaged(from);
+            return { tables: r.tables, cursor: maxUpdated(r.tables) || cursor, complete: r.complete };
         },
         async push(ops) {
             await loadSupabase();
@@ -793,8 +812,13 @@ const V2 = (function () {
                 const res = useFull ? await backend.pullAll() : await backend.pullSince(cursor);
                 API.lastPull = { at: new Date().toISOString(), full: !!full, attempt: attempt, counts: (function () { const o = {}; Object.keys(res.tables || {}).forEach(k => { o[k] = (res.tables[k] || []).length; }); return o; })() };
                 cursor = res.cursor || cursor;
-                applyTables(res.tables, useFull);
+                // الاستبدال بس لما السحب يبقى كامل (كل الصفحات رجعت). لو ناقص، دمج بس —
+                // عشان سحب مقطوع ما يمسحش صفوف موجودة على الجهاز.
+                const safeFull = useFull && res.complete !== false;
+                API.lastPullComplete = res.complete !== false;
+                applyTables(res.tables, safeFull);
                 lastSyncAt = new Date(); API.net = 'online'; API.lastError = null; lastErr = null;
+                if (useFull) API.lastFullAt = Date.now();
                 break;
             } catch (e) {
                 lastErr = e;
@@ -809,6 +833,7 @@ const V2 = (function () {
         if (needPull) { const f = needPull; needPull = false; await pull(f); }
     }
     API.flush = flush; API.pull = pull;
+    API.pullFull = function () { cursor = null; return pull(true); };
     // قراءة صفوف جدول واحد من السيرفر مباشرة (للتحقق إن الكتابة وصلت فعلًا)
     API.readRows = async function (table, opts) {
         try {
@@ -860,7 +885,16 @@ const V2 = (function () {
         await flush(); await pull(false);
     });
     window.addEventListener('offline', () => { API.net = 'offline'; paintStatus(); });
-    document.addEventListener('visibilitychange', async () => { if (!document.hidden && API.session) { await flush(); await pull(false); } });
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', async () => {
+        if (document.hidden) { hiddenAt = Date.now(); return; }
+        if (!API.session) return;
+        await flush();
+        // رجع بعد أكتر من 5 دقايق؟ سحب كامل — السحب الجزئي كان بيسيب الجهاز ناقص صفوف
+        if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) { cursor = null; await pull(true); }
+        else await pull(false);
+        hiddenAt = 0;
+    });
 
     /* ---------- 9) شريط الحالة ---------- */
     function paintStatus() {
