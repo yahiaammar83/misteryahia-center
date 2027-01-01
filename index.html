@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <!-- build-stamp: 20261222v2-187 -->
+    <!-- build-stamp: 20261222v2-188 -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Installable app (home-screen icon, standalone window) -->
@@ -134,7 +134,7 @@
             pollSeconds: 12
         };
     </script>
-    <script src="v2core.js?v=20261222v2-187"></script>
+    <script src="v2core.js?v=20261222v2-188"></script>
     <script>
         // --- Database & State Management (LocalStorage) ---
         // ---------- ترتيب الأسماء أبجديًا ----------
@@ -3050,7 +3050,8 @@
         function stuMakeFileIdx(i) {
             const m = (STUM.list || [])[i];
             if (!m) return;
-            openAddStudentModal({ name: m.name, gid: m.gid, mid: m.mid });
+            // من غير مجموعة: هو عضو بالفعل في مجموعته (أو مجموعاته)، والحفظ بيربط عضويته بالملف
+            openAddStudentModal({ name: m.name, linkName: m.name });
         }
         function stuMemberRowHTML(m, i) {
             return `<div class="bg-white border border-dashed border-violet-300 p-4 rounded-2xl shadow-sm">
@@ -3153,6 +3154,7 @@
             ADD.name = p.name ? String(p.name) : '';
             ADD.gid = p.gid != null ? p.gid : null;
             ADD.mid = p.mid != null ? p.mid : null;
+            ADD.linkName = p.linkName ? String(p.linkName) : '';
             const addG = ADD.gid != null ? groupById(ADD.gid) : null;
             const modal = document.getElementById('app-modal');
             const content = document.getElementById('modal-content');
@@ -3211,6 +3213,28 @@
             };
             students.push(newStudent);
             DB.set('students', students);
+            // جاي من «اعملها ملف طالب»: نربط كل عضويات الاسم ده بالملف الجديد، من غير ما نضيفه لأي مجموعة
+            if (ADD.linkName) {
+                const key = nameNormKey(ADD.linkName);
+                const gs = DB.get('gradegroups');
+                let linked = 0;
+                gs.forEach(g => {
+                    (g.students || []).forEach(m => {
+                        if (m.sid != null) return;
+                        if (nameNormKey(m.name) !== key) return;
+                        m.sid = newStudent.id;
+                        m.name = newStudent.name;
+                        linked++;
+                    });
+                });
+                if (linked) DB.set('gradegroups', gs);
+                ADD.linkName = '';
+                ADD.name = '';
+                closeModal();
+                renderContent();
+                showToast('اتعمل ملف طالب واتربط بـ' + linked + ' عضوية');
+                return;
+            }
             // لو جاي من عضو مجموعة لسه مش مسجل: نربط العضو بملف الطالب الجديد
             if (ADD.gid != null) {
                 const gs = DB.get('gradegroups');
@@ -3225,7 +3249,7 @@
                     DB.set('gradegroups', gs);
                 }
             }
-            ADD.name = ''; ADD.gid = null; ADD.mid = null;
+            ADD.name = ''; ADD.gid = null; ADD.mid = null; ADD.linkName = '';
             closeModal();
             renderContent();
             showToast('تمت إضافة الطالب بنجاح');
@@ -3251,7 +3275,7 @@
             if (!box || !inp) return;
             const v = inp.value;
             // جاي من «اعملها ملف طالب»؟ الاسم ده هو نفسه العضو — مفيش داعي لتحذير «موجود بالفعل»
-            if (ADD && ADD.mid != null && ADD.name && nameNormKey(ADD.name) === nameNormKey(v)) { box.innerHTML = ''; return; }
+            if (ADD && (ADD.mid != null || ADD.linkName) && ADD.name && nameNormKey(ADD.name) === nameNormKey(v)) { box.innerHTML = ''; return; }
             if (DUP.ack && DUP.ack === nameNormKey(v)) { box.innerHTML = ''; return; }
             DUP.ack = '';
             const r = dupScan(v);
@@ -11379,7 +11403,7 @@
         try { syncNav(currentTab); } catch (e) {}
     </script>
     <script>try { ensureBackup(); } catch (e) {}</script>
-    <script src="v2boot.js?v=20261222v2-187"></script>
-    <script src="qbank.js?v=20261222v2-187"></script>
+    <script src="v2boot.js?v=20261222v2-188"></script>
+    <script src="qbank.js?v=20261222v2-188"></script>
 </body>
 </html>
